@@ -1,3 +1,4 @@
+mod auth;
 mod containers;
 mod context;
 mod env;
@@ -6,9 +7,11 @@ mod fsutil;
 mod http;
 mod items;
 mod model;
+mod oauth;
 mod paths;
 mod request_doc;
 mod secrets;
+mod sending;
 mod settings;
 mod vars;
 mod workspace;
@@ -21,6 +24,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::auth::Auth;
 use crate::containers::{ContainerDoc, WorkspaceDoc};
 use crate::context::{InheritedHeader, RequestContext, VariableInfo};
 use crate::env::{EnvVariableSave, EnvironmentDoc};
@@ -28,8 +32,10 @@ use crate::error::{AppError, AppResult};
 use crate::http::{HttpEngine, HttpResponse, SendRequest};
 use crate::items::{Direction, NewItem};
 use crate::model::Variable;
+use crate::oauth::{OAuthManager, TokenStatus};
 use crate::request_doc::RequestDoc;
 use crate::secrets::{SecretStore, StorageMode};
+use crate::sending::AuthInspection;
 use crate::settings::{Settings, SettingsPatch, SettingsStore};
 use crate::workspace::Workspace;
 
@@ -60,6 +66,7 @@ struct ItemChange {
 struct RequestInspection {
     variables: Vec<VariableInfo>,
     inherited_headers: Vec<InheritedHeader>,
+    auth: AuthInspection,
 }
 
 fn now_ms() -> u64 {
@@ -373,34 +380,130 @@ async fn inspect_request(
     workspace_path: String,
     context: RequestContext,
     variables: Vec<Variable>,
+    auth: Auth,
 ) -> AppResult<RequestInspection> {
     let secrets = secrets.inner().clone();
     in_workspace(workspace_path, move |w| {
-        let res = context::resolve(w, &secrets, &context, &variables)?;
+        let res = context::resolve(w, &secrets, &context, &variables, &auth)?;
+        let auth = sending::inspect(w, context.environment_path.as_deref(), &secrets, &res);
         Ok(RequestInspection {
             variables: res.variables,
             inherited_headers: res.inherited_headers,
+            auth,
         })
     })
     .await
+}
+
+/// Resolves variables, inherited headers and effective auth for a request.
+async fn resolve_request(
+    secrets: &Secrets,
+    workspace_path: &str,
+    context: &RequestContext,
+    variables: Vec<Variable>,
+    auth: Auth,
+) -> AppResult<(PathBuf, context::Resolution)> {
+    let dir = workspace_dir(workspace_path)?;
+    let (secrets, ctx, d) = (secrets.clone(), context.clone(), dir.clone());
+    let res = blocking(move || context::resolve(&d, &secrets, &ctx, &variables, &auth)).await?;
+    Ok((dir, res))
 }
 
 #[tauri::command]
 async fn send_request(
     engine: State<'_, HttpEngine>,
     secrets: State<'_, Secrets>,
+    oauth: State<'_, OAuthManager>,
     workspace_path: String,
     context: RequestContext,
     mut request: SendRequest,
 ) -> AppResult<HttpResponse> {
     let secrets = secrets.inner().clone();
-    let request_vars = request.variables.clone();
-    let res = in_workspace(workspace_path, move |w| {
-        context::resolve(w, &secrets, &context, &request_vars)
-    })
+    let (dir, res) = resolve_request(
+        &secrets,
+        &workspace_path,
+        &context,
+        request.variables.clone(),
+        request.auth.clone(),
+    )
+    .await?;
+    let auth_out = sending::auth_output(
+        &dir,
+        context.environment_path.as_deref(),
+        &secrets,
+        &oauth,
+        &res,
+    )
     .await?;
     request.headers = context::merge_headers(&res.inherited_headers, &request.headers);
+    request.extra_headers = auth_out.headers;
+    request.extra_query = auth_out.query;
     engine.send(request, &res.scopes).await
+}
+
+/// Gets a new OAuth 2.0 token for the request's effective auth. For the
+/// authorization-code grant this opens the system browser.
+#[tauri::command]
+async fn oauth_get_token(
+    secrets: State<'_, Secrets>,
+    oauth: State<'_, OAuthManager>,
+    workspace_path: String,
+    context: RequestContext,
+    variables: Vec<Variable>,
+    auth: Auth,
+) -> AppResult<TokenStatus> {
+    let secrets = secrets.inner().clone();
+    let (dir, res) = resolve_request(&secrets, &workspace_path, &context, variables, auth).await?;
+    let (key, resolved) =
+        sending::oauth_target(&dir, context.environment_path.as_deref(), &res)?
+            .ok_or_else(|| AppError::InvalidInput("This request doesn't use OAuth 2.0.".into()))?;
+    let opener: oauth::Opener = Box::new(|url: &str| {
+        // Only ever open web URLs in the browser.
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            return Err("not an http(s) URL".into());
+        }
+        tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
+    });
+    oauth.get_new_token(&secrets, &key, &resolved, opener).await
+}
+
+#[tauri::command]
+fn oauth_cancel(oauth: State<'_, OAuthManager>) -> bool {
+    oauth.cancel()
+}
+
+#[tauri::command]
+async fn oauth_clear_token(
+    secrets: State<'_, Secrets>,
+    workspace_path: String,
+    context: RequestContext,
+    variables: Vec<Variable>,
+    auth: Auth,
+) -> AppResult<()> {
+    let secrets = secrets.inner().clone();
+    let (dir, res) = resolve_request(&secrets, &workspace_path, &context, variables, auth).await?;
+    if let Some((key, _)) = sending::oauth_target(&dir, context.environment_path.as_deref(), &res)?
+    {
+        blocking(move || oauth::clear(&secrets, &key)).await?;
+    }
+    Ok(())
+}
+
+/// Saves a value as a secret variable in an environment (used to move a
+/// pasted credential out of a committed file).
+#[tauri::command]
+async fn add_environment_secret(
+    secrets: State<'_, Secrets>,
+    workspace_path: String,
+    path: String,
+    name: String,
+    value: String,
+) -> AppResult<EnvironmentDoc> {
+    let secrets = secrets.inner().clone();
+    in_workspace(workspace_path, move |w| {
+        env::add_secret(w, &secrets, &path, &name, &value)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -451,6 +554,7 @@ pub fn run() {
             app.manage(SettingsStore::load(config_dir.join(SETTINGS_FILE)));
             app.manage(HttpEngine::new());
             app.manage::<Secrets>(Arc::new(SecretStore::detect()));
+            app.manage(OAuthManager::new());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -480,6 +584,10 @@ pub fn run() {
             reveal_secret,
             inspect_request,
             send_request,
+            oauth_get_token,
+            oauth_cancel,
+            oauth_clear_token,
+            add_environment_secret,
             cancel_request,
             save_response_body,
         ])

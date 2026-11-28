@@ -123,6 +123,7 @@ pub struct RequestDoc {
     pub url: String,
     pub headers: Vec<KeyValue>,
     pub body: Body,
+    pub auth: crate::auth::Auth,
     pub variables: Vec<Variable>,
     pub settings: RequestSettings,
 }
@@ -296,6 +297,7 @@ pub fn read(workspace: &Path, rel: &str) -> AppResult<RequestDoc> {
         url: str_field(&map, "url").unwrap_or_default(),
         headers,
         body: body_from_disk(map.get("body"))?,
+        auth: crate::auth::from_disk(map.get("authentication"))?,
         variables: list_field(&map, "variables")?,
         settings,
     })
@@ -356,6 +358,12 @@ pub fn save(workspace: &Path, rel: &str, doc: &RequestDoc) -> AppResult<RequestD
         owned.insert("settings".into(), to_json(&doc.settings)?);
     }
 
+    match crate::auth::to_disk(&doc.auth)? {
+        Some(v) => {
+            owned.insert("authentication".into(), v);
+        }
+        None => remove.push("authentication"),
+    }
     write_merged(&path, &existing, owned, &remove, REQUEST_KEYS)?;
     read(workspace, rel)
 }

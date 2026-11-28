@@ -122,7 +122,7 @@ export const useEditors = create<EditorsState>((set, get) => {
       const editor = get().editors[key];
       if (!editor || editor.status !== "ready" || editor.inflight) return;
       const requestId = newId();
-      const { method, url, headers, body, settings, variables } = editor.draft;
+      const { method, url, headers, body, settings, variables, auth } = editor.draft;
       patch(key, { inflight: requestId, responseError: null });
       try {
         const response = await ipc.sendRequest(ctx.workspacePath, contextFor(editor, ctx), {
@@ -133,6 +133,7 @@ export const useEditors = create<EditorsState>((set, get) => {
           body,
           settings,
           variables,
+          auth,
         });
         if (get().editors[key]?.inflight === requestId) patch(key, { inflight: null, response });
       } catch (err) {
@@ -141,13 +142,20 @@ export const useEditors = create<EditorsState>((set, get) => {
           patch(key, { inflight: null, response: null, responseError: toAppError(err) });
         }
       }
+      // Sending can fetch or refresh an OAuth token; show its new state.
+      void get().inspect(key, ctx);
     },
 
     inspect: async (key, ctx) => {
       const editor = get().editors[key];
       if (!editor || editor.status !== "ready") return;
       try {
-        const inspection = await ipc.inspectRequest(ctx.workspacePath, contextFor(editor, ctx), editor.draft.variables);
+        const inspection = await ipc.inspectRequest(
+          ctx.workspacePath,
+          contextFor(editor, ctx),
+          editor.draft.variables,
+          editor.draft.auth,
+        );
         patch(key, { inspection });
       } catch {
         // Display-only: a broken folder file etc. surfaces when sending.

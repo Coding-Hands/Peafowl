@@ -189,6 +189,8 @@ describe("editor sending", () => {
       expect.objectContaining({ url: "https://changed", method: "GET", variables: [] }),
     );
     expect(useEditors.getState().editors[ONE].response).toEqual({ status: 201 });
+    // The inspection is refreshed after sending (tokens may have changed).
+    await vi.waitFor(() => expect(ipcMock.inspectRequest).toHaveBeenCalled());
   });
 
   it("keeps edits made while a save is in progress", async () => {

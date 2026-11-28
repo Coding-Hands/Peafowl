@@ -59,6 +59,7 @@ pub struct Resolution {
     pub scopes: Vec<Scope>,
     pub variables: Vec<VariableInfo>,
     pub inherited_headers: Vec<InheritedHeader>,
+    pub auth: crate::auth::EffectiveAuth,
 }
 
 fn scope_of(vars: &[Variable]) -> Scope {
@@ -73,6 +74,7 @@ pub fn resolve(
     secrets: &SecretStore,
     ctx: &RequestContext,
     request_variables: &[Variable],
+    request_auth: &crate::auth::Auth,
 ) -> AppResult<Resolution> {
     // (scope, label, secret names)
     let mut layers: Vec<(Scope, String, Vec<String>)> = vec![];
@@ -98,6 +100,7 @@ pub fn resolve(
         .collect::<AppResult<_>>()?;
 
     let mut folder_layers = vec![];
+    let mut container_auth = vec![];
     for (_, kind, doc) in &containers {
         let label = match kind {
             ItemKind::Collection => format!("Collection: {}", doc.name),
@@ -115,6 +118,7 @@ pub fn resolve(
                 source: label.clone(),
             });
         }
+        container_auth.push((label.clone(), doc.auth.clone()));
         let layer = (scope_of(&doc.variables), label, vec![]);
         if *kind == ItemKind::Collection {
             layers.push(layer);
@@ -156,6 +160,7 @@ pub fn resolve(
         scopes: layers.into_iter().map(|(s, _, _)| s).collect(),
         variables: effective.into_values().collect(),
         inherited_headers: headers,
+        auth: crate::auth::effective(request_auth, &container_auth),
     })
 }
 
@@ -270,7 +275,14 @@ mod tests {
             request_path: Some("collections/C/F/r.request.json".into()),
             environment_path: Some(env_rel),
         };
-        let res = resolve(w, &secrets, &ctx, &[v("a", "request")]).unwrap();
+        let res = resolve(
+            w,
+            &secrets,
+            &ctx,
+            &[v("a", "request")],
+            &crate::auth::Auth::Inherit,
+        )
+        .unwrap();
 
         let mut r = Resolver::new(&res.scopes);
         assert_eq!(
@@ -322,7 +334,14 @@ mod tests {
         );
         let secrets =
             SecretStore::with_backend(Box::new(MemoryBackend::default()), StorageMode::Session);
-        let res = resolve(dir.path(), &secrets, &RequestContext::default(), &[]).unwrap();
+        let res = resolve(
+            dir.path(),
+            &secrets,
+            &RequestContext::default(),
+            &[],
+            &crate::auth::Auth::Inherit,
+        )
+        .unwrap();
         assert!(res.inherited_headers.is_empty());
         assert!(res.variables.is_empty(), "disabled variables are ignored");
     }

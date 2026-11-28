@@ -13,10 +13,11 @@ export function SnippetDialog() {
   const setOpen = useApp((s) => s.setSnippetOpen);
   const activeTab = useApp((s) => s.activeTab);
   const draft = useEditors((s) => (activeTab ? s.editors[activeTab]?.draft : undefined));
+  const effectiveAuth = useEditors((s) => (activeTab ? s.editors[activeTab]?.inspection?.auth.effective.auth : undefined));
   const showError = useApp((s) => s.showError);
   const [language, setLanguage] = useState<SnippetLanguage>("curl");
   const [copied, setCopied] = useState(false);
-  const code = draft ? generateSnippet(draft, language) : "";
+  const code = draft ? generateSnippet(draft, language, effectiveAuth ?? draft.auth) : "";
 
   return (
     <Modal open={open && !!draft} onClose={() => setOpen(false)} title="Generate code" className="w-[760px]">

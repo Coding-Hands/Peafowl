@@ -4,8 +4,7 @@ An open-source, local-first desktop API client. Collections are plain files
 designed to live in Git, so teams collaborate with the Git hosting they
 already use. No account, server or subscription is required.
 
-> **Status:** early development, milestone M3 (collections, folders and
-> environments). The product and technical plan is in
+> **Status:** early development, milestone M4 (authentication). The product and technical plan is in
 > [api_client_product_technical_plan.md](api_client_product_technical_plan.md).
 > "CHAPI Client" is a working name.
 
@@ -73,9 +72,29 @@ already use. No account, server or subscription is required.
   scope with where it comes from (secrets masked), and which variables are
   undefined.
 
-**Not yet:** authentication helpers (M4), runtime variables set by scripts
-(M7), request history and a persistent cookie jar, HTML preview, client
-certificates and manual proxy settings.
+**Authentication (M4)**
+
+- Basic, Bearer token, API key (header or query parameter) and OAuth 2.0.
+- Set auth on a collection or folder and every request inside inherits it;
+  a request can override it or turn it off. An explicit `Authorization`
+  header on the request still wins.
+- OAuth 2.0:
+  - **Authorization code with PKCE**: "Get new access token" opens your
+    browser to sign in, and the app receives the redirect on a loopback
+    address (`http://127.0.0.1:<port>/callback`, or a fixed loopback URI
+    you register with the provider). The app never sees your password.
+  - **Client credentials**: tokens are fetched automatically when you send.
+  - Tokens live in the OS credential store (per environment), are renewed
+    with the refresh token when they expire, and can be cleared.
+- Credential fields warn when a value is typed in directly (it would be
+  committed to Git) and offer **Move to secret variable**, which stores it
+  as a secret in the selected environment and replaces it with
+  `{{variable}}`.
+- Generated code includes the request's auth.
+
+**Not yet:** OAuth device-code and password grants, runtime variables set by
+scripts (M7), request history and a persistent cookie jar, HTML preview,
+client certificates and manual proxy settings.
 
 ### Keyboard shortcuts
 
@@ -151,6 +170,9 @@ Build a debug binary without installers: `pnpm tauri build --debug --no-bundle`.
 | `src-tauri/src/request_doc.rs` | Reading and saving `*.request.json` files |
 | `src-tauri/src/http.rs` | HTTP engine: execution, cancellation, limits, error classification |
 | `src-tauri/src/vars.rs` | `{{variable}}` substitution |
+| `src-tauri/src/auth.rs` | Auth types, inheritance, Basic/Bearer/API key |
+| `src-tauri/src/oauth.rs` | OAuth 2.0 flows (PKCE, loopback redirect), token storage and refresh |
+| `src-tauri/src/sending.rs` | Applies a request's effective auth when sending |
 | `src-tauri/src/context.rs` | Variable scopes and inherited headers for a request |
 | `src-tauri/src/env.rs` | Environments, local overrides and secret handling |
 | `src-tauri/src/secrets.rs` | OS credential store with session-only fallback |

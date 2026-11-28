@@ -56,6 +56,7 @@ const ERROR_TITLES: Partial<Record<AppErrorKind, string>> = {
   unresolvedVariables: "Unresolved variables",
   invalidInput: "Request is not valid",
   responseTooLarge: "Response too large",
+  auth: "Authentication failed",
 };
 
 function ErrorView({ error }: { error: AppError }) {

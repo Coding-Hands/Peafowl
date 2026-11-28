@@ -19,11 +19,13 @@ import { cn, methodClass, shortcutLabel } from "../lib/utils";
 import { selectedEnvironment, useApp } from "../store/app";
 import { isDirty, useEditors, type Editor } from "../store/editors";
 import { CodeEditor } from "./CodeEditor";
+import { AuthEditor } from "./AuthEditor";
+import { AUTH_LABELS } from "../lib/auth";
 import { KeyValueTable } from "./KeyValueTable";
 import { VariablesTable, variableProblems } from "./VariablesTable";
 import { Button, IconButton } from "./ui";
 
-type Section = "params" | "headers" | "body" | "vars" | "docs" | "settings";
+type Section = "params" | "headers" | "auth" | "body" | "vars" | "docs" | "settings";
 
 export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Editor }) {
   const update = useEditors((s) => s.update);
@@ -41,6 +43,18 @@ export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Edit
       id: "headers",
       label: "Headers",
       badge: enabledHeaders || inherited ? `${enabledHeaders}${inherited ? ` + ${inherited}` : ""}` : undefined,
+    },
+    {
+      id: "auth",
+      label: "Auth",
+      badge:
+        draft.auth.type === "inherit"
+          ? editor.inspection?.auth.effective.auth.type && editor.inspection.auth.effective.auth.type !== "none"
+            ? "inherited"
+            : undefined
+          : draft.auth.type === "none"
+            ? undefined
+            : AUTH_LABELS[draft.auth.type],
     },
     { id: "body", label: "Body", badge: draft.body.type === "none" ? undefined : BODY_LABELS[draft.body.type] },
     { id: "vars", label: "Vars", badge: draft.variables.length ? String(draft.variables.length) : undefined },
@@ -94,10 +108,16 @@ export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Edit
               onChange={(headers) => set((d) => ({ ...d, headers }))}
             />
             <InheritedHeaders editor={editor} />
+            <AuthHeaderNote editor={editor} />
             <AutoHeaders doc={draft} />
           </div>
         )}
         {section === "body" && <BodyEditor body={draft.body} onChange={(body) => set((d) => ({ ...d, body }))} />}
+        {section === "auth" && (
+          <div className="p-3">
+            <AuthEditor auth={draft.auth} onChange={(auth) => set((d) => ({ ...d, auth }))} owner="request" request={{ tabKey, editor }} />
+          </div>
+        )}
         {section === "vars" && <VarsSection editor={editor} onChange={(variables) => set((d) => ({ ...d, variables }))} />}
         {section === "docs" && (
           <div className="flex h-full flex-col gap-1.5 p-3">
@@ -264,6 +284,22 @@ function ResolvedUrl({ editor }: { editor: Editor }) {
     >
       → {text}
       {unresolved.length > 0 && <span className="text-warn"> (unresolved: {unresolved.join(", ")})</span>}
+    </p>
+  );
+}
+
+/** Notes the header or query parameter the request's auth will add. */
+function AuthHeaderNote({ editor }: { editor: Editor }) {
+  const eff = editor.inspection?.auth.effective;
+  if (!eff || eff.auth.type === "none" || eff.auth.type === "inherit") return null;
+  const header =
+    eff.auth.type === "apiKey" ? (eff.auth.in === "header" ? eff.auth.key || "(API key header)" : null) : "Authorization";
+  const overridden = header !== null && editor.draft.headers.some((h) => isEnabled(h) && h.key.trim().toLowerCase() === header.toLowerCase());
+  return (
+    <p className={cn("mt-3 text-xs text-muted", overridden && "line-through")}>
+      {header ? <code className="font-mono">{header}</code> : "A query parameter"} is added by {AUTH_LABELS[eff.auth.type]} auth
+      {eff.source === "Request" ? "" : ` from ${eff.source}`}
+      {overridden ? " (replaced by your header above)" : ""}.
     </p>
   );
 }

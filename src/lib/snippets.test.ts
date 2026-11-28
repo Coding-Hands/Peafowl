@@ -104,3 +104,37 @@ describe("toPython", () => {
     expect(code).toContain("data=data, files=files");
   });
 });
+
+describe("auth in snippets", () => {
+  const get: RequestDoc = { ...emptyRequest(), url: "https://x/a?q=1" };
+
+  it("adds bearer and API-key auth, but the request's own header wins", () => {
+    expect(toCurl(get, { type: "bearer", token: "{{token}}" })).toContain("--header 'Authorization: Bearer {{token}}'");
+    expect(toCurl(get, { type: "apiKey", key: "api_key", value: "{{k}}", in: "query" })).toContain(
+      "'https://x/a?q=1&api_key={{k}}'",
+    );
+    const own = { ...get, headers: [{ key: "authorization", value: "Mine" }] };
+    const code = toCurl(own, { type: "bearer", token: "t" });
+    expect(code).toContain("'authorization: Mine'");
+    expect(code).not.toContain("Bearer t");
+  });
+
+  it("uses each language's basic-auth idiom", () => {
+    const basic = { type: "basic" as const, username: "u", password: "{{pw}}" };
+    expect(toCurl(get, basic)).toContain("--user 'u:{{pw}}'");
+    expect(toFetch(get, basic)).toContain('Authorization: "Basic " + btoa("u" + ":" + "{{pw}}"),');
+    expect(toPython(get, basic)).toContain('auth=("u", "{{pw}}")');
+  });
+
+  it("explains OAuth tokens in a comment", () => {
+    const code = toPython(get, {
+      type: "oauth2",
+      grantType: "clientCredentials",
+      tokenUrl: "https://idp/token",
+      clientId: "c",
+      usePkce: true,
+    });
+    expect(code).toContain("# OAuth 2.0 (client credentials): get a token from https://idp/token.");
+    expect(code).toContain('"Authorization": "Bearer <access token>",');
+  });
+});

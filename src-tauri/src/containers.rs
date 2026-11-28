@@ -38,6 +38,7 @@ pub struct ContainerDoc {
     pub name: String,
     pub description: String,
     pub headers: Vec<KeyValue>,
+    pub auth: crate::auth::Auth,
     pub variables: Vec<Variable>,
 }
 
@@ -79,6 +80,7 @@ fn container_from_map(map: &Map<String, Value>, fallback_name: &str) -> AppResul
             .unwrap_or_else(|| fallback_name.to_string()),
         description: str_field(map, "description").unwrap_or_default(),
         headers: list_field(map, "headers")?,
+        auth: crate::auth::from_disk(map.get("authentication"))?,
         variables: list_field(map, "variables")?,
     })
 }
@@ -126,6 +128,12 @@ pub fn save_container(workspace: &Path, rel: &str, doc: &ContainerDoc) -> AppRes
         "variables",
         to_json(&doc.variables)?,
     );
+    match crate::auth::to_disk(&doc.auth)? {
+        Some(v) => {
+            owned.insert("authentication".into(), v);
+        }
+        None => remove.push("authentication"),
+    }
     write_merged(&path, &existing, owned, &remove, CONTAINER_KEYS)?;
     read_container_dir(&dir, kind)
 }

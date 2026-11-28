@@ -106,6 +106,8 @@ interface AppState {
   sendActive: () => void;
 
   askName: (opts: Omit<NamePrompt, "resolve">) => Promise<string | null>;
+  /** Tells open editors to re-inspect (something they inherit changed). */
+  bumpContext: () => void;
   setPaletteOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setSnippetOpen: (open: boolean) => void;
@@ -537,6 +539,8 @@ export const useApp = create<AppState>((set, get) => {
       const { activeTab } = get();
       if (activeTab && get().tabs.find((t) => t.key === activeTab)?.kind === "request") get().sendTab(activeTab);
     },
+
+    bumpContext: bump,
 
     askName: (opts) =>
       new Promise((resolve) => {

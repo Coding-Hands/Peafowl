@@ -105,6 +105,8 @@ interface DocsState {
   save: (key: string, workspacePath: string) => Promise<DocSaveResult>;
   remove: (key: string) => void;
   remap: (from: string, to: string) => void;
+  /** Reloads a doc from disk (used when something else changed the file). */
+  reload: (key: string, workspacePath: string) => Promise<void>;
   /** Applies a rename done elsewhere (the tree) to a container's settings. */
   setName: (key: string, name: string) => void;
   reset: () => void;
@@ -207,6 +209,13 @@ export const useDocs = create<DocsState>((set, get) => {
         }
         return { docs };
       }),
+
+    reload: async (key, workspacePath) => {
+      const doc = get().docs[key];
+      if (!doc) return;
+      get().remove(key);
+      await get().open(doc.kind, workspacePath, doc.path);
+    },
 
     setName: (key, name) => {
       const doc = get().docs[key];

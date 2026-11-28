@@ -5,6 +5,7 @@ import type { ContainerDoc, WorkspaceDoc } from "../lib/types";
 import { cn, shortcutLabel } from "../lib/utils";
 import { selectedEnvironment, useApp, nodeForPath, type Tab } from "../store/app";
 import { isDocDirty, useDocs, type DocEditor, type EnvDraft, type EnvRow } from "../store/docs";
+import { AuthEditor } from "./AuthEditor";
 import { KeyValueTable } from "./KeyValueTable";
 import { VariablesTable, variableProblems } from "./VariablesTable";
 import { Button, IconButton } from "./ui";
@@ -130,6 +131,12 @@ export function ContainerEditor({ tab }: { tab: Tab }) {
             hint={`Sent with every request in this ${kind}. A folder or request can replace a header by defining one with the same name.`}
           >
             <KeyValueTable label="Inherited headers" keyPlaceholder="Header" rows={draft.headers} onChange={(headers) => set((d) => ({ ...d, headers }))} />
+          </Field>
+          <Field
+            label="Authentication"
+            hint={`Used by every request in this ${kind} that is set to inherit.`}
+          >
+            <AuthEditor auth={draft.auth} owner={kind} onChange={(auth) => set((d) => ({ ...d, auth }))} />
           </Field>
           <Field
             label="Variables"

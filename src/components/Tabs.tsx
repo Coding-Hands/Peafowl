@@ -157,7 +157,8 @@ function RequestPane({ tab }: { tab: Tab }) {
   const savedLayout = useApp((s) => s.settings?.panelLayouts[REQUEST_LAYOUT]);
   const savePanelLayout = useApp((s) => s.savePanelLayout);
   const ready = editor?.status === "ready";
-  const variablesKey = ready ? JSON.stringify(editor.draft.variables) : "";
+  // Inspection depends on the request's variables and its own auth.
+  const variablesKey = ready ? JSON.stringify([editor.draft.variables, editor.draft.auth]) : "";
 
   useEffect(() => {
     if (tab.path && workspacePath) void openFile(tab.key, workspacePath, tab.path);

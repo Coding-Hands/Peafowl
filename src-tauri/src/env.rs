@@ -487,6 +487,72 @@ pub fn reveal(
     secrets.get(&env_key(&ws_id, &env_id, name))
 }
 
+/// The environment's ID, if it has one.
+pub fn id_of(workspace: &Path, rel: &str) -> AppResult<Option<String>> {
+    let file = resolve(workspace, rel)?;
+    Ok(str_field(&read_object(&file)?, "id"))
+}
+
+/// Stores `value` as a secret variable `name` in an environment, creating
+/// the variable (or turning an existing one secret). Used by "Move to a
+/// secret variable" in the auth editor, so a pasted password or token never
+/// has to be saved into a committed file.
+pub fn add_secret(
+    workspace: &Path,
+    secrets: &SecretStore,
+    rel: &str,
+    name: &str,
+    value: &str,
+) -> AppResult<EnvironmentDoc> {
+    let name = name.trim();
+    validate_variable_names(std::iter::once(name))?;
+    let file = resolve(workspace, rel)?;
+    let map = read_object(&file)?;
+    let env_name = str_field(&map, "name").unwrap_or_else(|| "Environment".into());
+    let mut vars: Vec<EnvVariableSave> = disk_vars(&map)
+        .into_iter()
+        .map(|v| EnvVariableSave {
+            original_name: Some(v.name.clone()),
+            value: v.value,
+            local_value: None,
+            secret: v.secret,
+            enabled: v.enabled,
+            secret_value: SecretUpdate::Keep,
+            name: v.name,
+        })
+        .collect();
+    // Keep existing local overrides.
+    let locals = local_values(&local_path(&file));
+    for v in vars.iter_mut() {
+        v.local_value = locals
+            .iter()
+            .find(|(n, _)| *n == v.name)
+            .map(|(_, l)| l.clone());
+    }
+    match vars.iter_mut().find(|v| v.name == name) {
+        Some(v) => {
+            v.secret = true;
+            v.value = String::new();
+            v.local_value = None;
+            v.secret_value = SecretUpdate::Set {
+                value: value.to_string(),
+            };
+        }
+        None => vars.push(EnvVariableSave {
+            name: name.to_string(),
+            original_name: None,
+            value: String::new(),
+            local_value: None,
+            secret: true,
+            enabled: true,
+            secret_value: SecretUpdate::Set {
+                value: value.to_string(),
+            },
+        }),
+    }
+    save(workspace, secrets, rel, &env_name, &vars)
+}
+
 /// An enabled environment variable with its effective value.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnvValue {
@@ -791,6 +857,41 @@ mod tests {
         ] {
             assert!(read(dir.path(), &store, bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn add_secret_creates_or_converts_variables() {
+        let (dir, store, rel) = setup();
+        let mut keep = var("base", "https://x", false, SecretUpdate::Keep);
+        keep.local_value = Some("http://localhost".into());
+        save(
+            dir.path(),
+            &store,
+            &rel,
+            "Dev",
+            &[keep, var("pw", "plain", false, SecretUpdate::Keep)],
+        )
+        .unwrap();
+
+        add_secret(dir.path(), &store, &rel, "pw", "hunter2").unwrap();
+        let doc = add_secret(dir.path(), &store, &rel, "api_token", "t0k").unwrap();
+        let names: Vec<_> = doc
+            .variables
+            .iter()
+            .map(|v| (v.name.as_str(), v.secret))
+            .collect();
+        assert_eq!(names, [("base", false), ("pw", true), ("api_token", true)]);
+        assert_eq!(
+            doc.variables[0].local_value.as_deref(),
+            Some("http://localhost")
+        );
+        let text = fs::read_to_string(dir.path().join(&rel)).unwrap();
+        assert!(!text.contains("hunter2") && !text.contains("plain") && !text.contains("t0k"));
+        assert_eq!(
+            reveal(dir.path(), &store, &rel, "pw").unwrap().as_deref(),
+            Some("hunter2")
+        );
+        assert!(id_of(dir.path(), &rel).unwrap().is_some());
     }
 
     #[test]

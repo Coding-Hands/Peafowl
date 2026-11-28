@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import type {
   AppError,
+  Auth,
+  TokenStatus,
   ContainerDoc,
   EnvironmentDoc,
   EnvVariableSave,
@@ -75,8 +77,16 @@ export const ipc = {
   revealSecret: (workspacePath: string, path: string, name: string) =>
     invoke<string | null>("reveal_secret", { workspacePath, path, name }),
 
-  inspectRequest: (workspacePath: string, context: RequestContext, variables: Variable[]) =>
-    invoke<RequestInspection>("inspect_request", { workspacePath, context, variables }),
+  inspectRequest: (workspacePath: string, context: RequestContext, variables: Variable[], auth: Auth) =>
+    invoke<RequestInspection>("inspect_request", { workspacePath, context, variables, auth }),
+  /** Gets a new OAuth token; for the authorization-code grant this opens the browser. */
+  oauthGetToken: (workspacePath: string, context: RequestContext, variables: Variable[], auth: Auth) =>
+    invoke<TokenStatus>("oauth_get_token", { workspacePath, context, variables, auth }),
+  oauthCancel: () => invoke<boolean>("oauth_cancel"),
+  oauthClearToken: (workspacePath: string, context: RequestContext, variables: Variable[], auth: Auth) =>
+    invoke<void>("oauth_clear_token", { workspacePath, context, variables, auth }),
+  addEnvironmentSecret: (workspacePath: string, path: string, name: string, value: string) =>
+    invoke<EnvironmentDoc>("add_environment_secret", { workspacePath, path, name, value }),
   sendRequest: (workspacePath: string, context: RequestContext, request: SendRequest) =>
     invoke<HttpResponse>("send_request", { workspacePath, context, request }),
   cancelRequest: (requestId: string) => invoke<boolean>("cancel_request", { requestId }),

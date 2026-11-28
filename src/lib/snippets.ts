@@ -1,8 +1,9 @@
 // Code snippets for a request. `{{variables}}` are left as written, so the
 // snippet matches what the user sees in the editor.
 
+import { snippetAuth, type SnippetAuth } from "./auth";
 import { DEFAULT_TIMEOUT_MS, defaultContentType, formatJson, hasHeader, isEnabled } from "./http";
-import type { KeyValue, RequestDoc } from "./types";
+import type { Auth, KeyValue, RequestDoc } from "./types";
 
 export type SnippetLanguage = "curl" | "fetch" | "python";
 
@@ -12,15 +13,30 @@ export const SNIPPET_LANGUAGES: { id: SnippetLanguage; label: string }[] = [
   { id: "python", label: "Python (requests)" },
 ];
 
-export function generateSnippet(doc: RequestDoc, language: SnippetLanguage): string {
+/**
+ * `auth` is the request's effective auth (its own, or inherited from a folder
+ * or collection), if known.
+ */
+export function generateSnippet(doc: RequestDoc, language: SnippetLanguage, auth?: Auth | null): string {
   switch (language) {
     case "curl":
-      return toCurl(doc);
+      return toCurl(doc, auth);
     case "fetch":
-      return toFetch(doc);
+      return toFetch(doc, auth);
     case "python":
-      return toPython(doc);
+      return toPython(doc, auth);
   }
+}
+
+/** Applies auth to the URL and returns the auth parts generators still need. */
+function withAuth(doc: RequestDoc, auth: Auth | null | undefined): { doc: RequestDoc; sa: SnippetAuth } {
+  const sa = snippetAuth(auth);
+  // The request's own headers win over auth (as when sending).
+  sa.headers = sa.headers.filter((h) => !hasHeader(doc.headers, h.key));
+  if (sa.basic && hasHeader(doc.headers, "authorization")) sa.basic = null;
+  let url = doc.url;
+  for (const q of sa.query) url += `${url.includes("?") ? "&" : "?"}${q.key}=${q.value}`;
+  return { doc: { ...doc, url, headers: [...doc.headers, ...sa.headers] }, sa };
 }
 
 /** Headers as sent: enabled user headers plus the default Content-Type. */
@@ -44,9 +60,11 @@ export function shellQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-export function toCurl(doc: RequestDoc): string {
+export function toCurl(request: RequestDoc, auth?: Auth | null): string {
+  const { doc, sa } = withAuth(request, auth);
   const method = doc.method.toUpperCase();
   const parts: string[] = [`curl --request ${method} ${shellQuote(doc.url)}`];
+  if (sa.basic) parts.push(`--user ${shellQuote(`${sa.basic.username}:${sa.basic.password}`)}`);
   for (const h of effectiveHeaders(doc)) parts.push(`--header ${shellQuote(`${h.key.trim()}: ${h.value}`)}`);
 
   const b = doc.body;
@@ -68,19 +86,23 @@ export function toCurl(doc: RequestDoc): string {
   if (s.verifyTls === false) parts.push("--insecure");
   const timeout = s.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   if (timeout > 0) parts.push(`--max-time ${timeout / 1000}`);
-  return parts.join(" \\\n  ");
+  return (sa.note ? `# ${sa.note}\n` : "") + parts.join(" \\\n  ");
 }
 
 // --- JavaScript fetch ---------------------------------------------------------
 
 const js = (s: string) => JSON.stringify(s);
 
-export function toFetch(doc: RequestDoc): string {
-  const lines: string[] = [];
+export function toFetch(request: RequestDoc, auth?: Auth | null): string {
+  const { doc, sa } = withAuth(request, auth);
+  const lines: string[] = sa.note ? [`// ${sa.note}`] : [];
   const opts: string[] = [`  method: ${js(doc.method.toUpperCase())},`];
   const headers = effectiveHeaders(doc);
-  if (headers.length) {
+  if (headers.length || sa.basic) {
     opts.push("  headers: {");
+    if (sa.basic) {
+      opts.push(`    Authorization: "Basic " + btoa(${js(sa.basic.username)} + ":" + ${js(sa.basic.password)}),`);
+    }
     for (const h of headers) opts.push(`    ${js(h.key.trim())}: ${js(h.value)},`);
     opts.push("  },");
   }
@@ -128,8 +150,10 @@ function pyDict(entries: [string, string][], indent = "    "): string {
   return `{\n${entries.map(([k, v]) => `${indent}${py(k)}: ${v},`).join("\n")}\n}`;
 }
 
-export function toPython(doc: RequestDoc): string {
+export function toPython(request: RequestDoc, auth?: Auth | null): string {
+  const { doc, sa } = withAuth(request, auth);
   const lines = ["import requests", ""];
+  if (sa.note) lines.push(`# ${sa.note}`);
   lines.push(`url = ${py(doc.url)}`);
   const args = ["method", "url"].map((a) => (a === "method" ? py(doc.method.toUpperCase()) : a));
 
@@ -163,6 +187,7 @@ export function toPython(doc: RequestDoc): string {
     args.push("data=payload");
   }
 
+  if (sa.basic) args.push(`auth=(${py(sa.basic.username)}, ${py(sa.basic.password)})`);
   const s = doc.settings;
   const timeout = s.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   if (timeout > 0) args.push(`timeout=${timeout / 1000}`);

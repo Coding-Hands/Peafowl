@@ -60,6 +60,9 @@ pub enum AppError {
 
     #[error("{0}")]
     NotFound(String),
+
+    #[error("{0}")]
+    Auth(String),
 }
 
 impl AppError {
@@ -80,6 +83,7 @@ impl AppError {
             AppError::ResponseTooLarge(_) => "responseTooLarge",
             AppError::Http(_) => "http",
             AppError::NotFound(_) => "notFound",
+            AppError::Auth(_) => "auth",
         }
     }
 }

@@ -52,6 +52,16 @@ pub struct SendRequest {
     /// Request-level variables (highest precedence below runtime variables).
     #[serde(default)]
     pub variables: Vec<crate::model::Variable>,
+    /// The request's own auth (`inherit` uses its folder or collection).
+    #[serde(default)]
+    pub auth: crate::auth::Auth,
+    /// Headers from auth, already resolved: added verbatim unless the request
+    /// sets the same header itself.
+    #[serde(skip)]
+    pub extra_headers: Vec<(String, String)>,
+    /// Query parameters from auth (API key in query), already resolved.
+    #[serde(skip)]
+    pub extra_query: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -374,7 +384,12 @@ fn prepare(req: &SendRequest, scopes: &[Scope]) -> AppResult<Prepared> {
         AppError::InvalidInput(format!("\"{method_name}\" is not a valid HTTP method."))
     })?;
 
-    let url = parse_url(&raw_url)?;
+    let mut url = parse_url(&raw_url)?;
+    for (key, value) in &req.extra_query {
+        if !url.query_pairs().any(|(k, _)| k == key.as_str()) {
+            url.query_pairs_mut().append_pair(key, value);
+        }
+    }
 
     let mut header_map = HeaderMap::new();
     for (key, value) in headers {
@@ -392,6 +407,18 @@ fn prepare(req: &SendRequest, scopes: &[Scope]) -> AppResult<Prepared> {
         && !matches!(body, PreparedBody::None)
     {
         header_map.insert(CONTENT_TYPE, HeaderValue::from_static(ct));
+    }
+    for (key, value) in &req.extra_headers {
+        let name = HeaderName::from_bytes(key.as_bytes())
+            .map_err(|_| AppError::InvalidInput(format!("Invalid auth header name: \"{key}\"")))?;
+        if !header_map.contains_key(&name) {
+            let value = HeaderValue::from_str(value).map_err(|_| {
+                AppError::InvalidInput(format!(
+                    "The {key} value from authentication contains invalid characters."
+                ))
+            })?;
+            header_map.insert(name, value);
+        }
     }
     if !header_map.contains_key(USER_AGENT) {
         header_map.insert(USER_AGENT, HeaderValue::from_static(APP_USER_AGENT));
@@ -632,6 +659,9 @@ mod tests {
             body: Body::None,
             settings: RequestSettings::default(),
             variables: vec![],
+            auth: crate::auth::Auth::Inherit,
+            extra_headers: vec![],
+            extra_query: vec![],
         }
     }
 
@@ -897,6 +927,36 @@ mod tests {
         r.settings.timeout_ms = Some(10_000);
         let err = HttpEngine::new().send(r, &[]).await.unwrap_err();
         assert!(matches!(err, AppError::Connection(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn auth_headers_and_query_are_verbatim_and_user_headers_win() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/a"))
+            .and(query_param("api_key", "k {{x}}"))
+            .and(header("authorization", "Bearer from-auth"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/b"))
+            .and(header("authorization", "Mine"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+
+        let engine = HttpEngine::new();
+        let mut r = req("GET", format!("{}/a", server.uri()));
+        r.extra_headers = vec![("Authorization".into(), "Bearer from-auth".into())];
+        // Already resolved: "{{x}}" must not be treated as a variable again.
+        r.extra_query = vec![("api_key".into(), "k {{x}}".into())];
+        assert_eq!(engine.send(r, &[]).await.unwrap().status, 200);
+
+        let mut r = req("GET", format!("{}/b", server.uri()));
+        r.headers = vec![kv("Authorization", "Mine")];
+        r.extra_headers = vec![("Authorization".into(), "Bearer from-auth".into())];
+        assert_eq!(engine.send(r, &[]).await.unwrap().status, 204);
     }
 
     #[test]

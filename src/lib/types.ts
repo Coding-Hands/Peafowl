@@ -84,7 +84,57 @@ export interface ContainerDoc {
   name: string;
   description: string;
   headers: KeyValue[];
+  auth: Auth;
   variables: Variable[];
+}
+
+// --- Authentication (src-tauri/src/auth.rs, oauth.rs) ---------------------------------
+
+export interface OAuth2Config {
+  grantType: "authorizationCode" | "clientCredentials";
+  authUrl?: string;
+  tokenUrl: string;
+  clientId: string;
+  clientSecret?: string;
+  scope?: string;
+  audience?: string;
+  usePkce: boolean;
+  /** Empty: a loopback address with a free port is chosen automatically. */
+  redirectUri?: string;
+  clientAuth?: "body" | "basic";
+  /** Empty means "Bearer"; "-" sends the raw token. */
+  tokenPrefix?: string;
+}
+
+export type Auth =
+  | { type: "inherit" }
+  | { type: "none" }
+  | { type: "basic"; username: string; password: string }
+  | { type: "bearer"; token: string; prefix?: string }
+  | { type: "apiKey"; key: string; value: string; in: "header" | "query" }
+  | ({ type: "oauth2" } & OAuth2Config);
+
+export type AuthType = Auth["type"];
+
+export interface EffectiveAuth {
+  auth: Auth;
+  /** "Request", "Collection: Orders", "Folder: Admin" or "Default". */
+  source: string;
+}
+
+export interface TokenStatus {
+  hasToken: boolean;
+  /** Unix seconds. */
+  expiresAt: number | null;
+  expired: boolean;
+  refreshable: boolean;
+  scope: string | null;
+}
+
+export interface AuthInspection {
+  effective: EffectiveAuth;
+  token: TokenStatus | null;
+  problem: string | null;
 }
 
 export interface WorkspaceDoc {
@@ -152,6 +202,7 @@ export interface InheritedHeader {
 export interface RequestInspection {
   variables: VariableInfo[];
   inheritedHeaders: InheritedHeader[];
+  auth: AuthInspection;
 }
 
 export interface OpenedWorkspace {
@@ -199,6 +250,7 @@ export interface RequestDoc {
   url: string;
   headers: KeyValue[];
   body: Body;
+  auth: Auth;
   variables: Variable[];
   settings: RequestSettings;
 }
@@ -213,6 +265,7 @@ export interface SendRequest {
   body: Body;
   settings: RequestSettings;
   variables: Variable[];
+  auth: Auth;
 }
 
 export interface ResponseHeader {
@@ -257,6 +310,7 @@ export type AppErrorKind =
   | "responseTooLarge"
   | "http"
   | "notFound"
+  | "auth"
   | "unknown";
 
 export interface AppError {
