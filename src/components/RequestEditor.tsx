@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Code2, FileUp, Loader2, Plug, Save, Send, Square, TriangleExclamationPoint, Unplug, X } from "lucide-react";
 import {
-  COMMON_METHODS,
   DEFAULT_TIMEOUT_MS,
   changeBodyType,
   defaultContentType,
@@ -16,13 +15,14 @@ import {
 import { pickFile } from "../lib/ipc";
 import { looksLikeCurl, parseCurl } from "../interop/curl";
 import type { Body, BodyType, RequestDoc, RequestExample, RequestSettings } from "../lib/types";
-import { cn, methodClass, shortcutLabel } from "../lib/utils";
+import { cn, shortcutLabel } from "../lib/utils";
 import { selectedEnvironment, useApp } from "../store/app";
 import { isDirty, useEditors, type Editor } from "../store/editors";
 import { CodeEditor } from "./CodeEditor";
 import { AuthEditor } from "./AuthEditor";
 import { AUTH_LABELS } from "../lib/auth";
 import { KeyValueTable } from "./KeyValueTable";
+import { MethodPicker } from "./MethodPicker";
 import { ScriptsSection } from "./ScriptsEditor";
 import { VariablesTable, variableProblems } from "./VariablesTable";
 import { Button, IconButton } from "./ui";
@@ -205,22 +205,7 @@ function RequestBar({ tabKey, editor }: { tabKey: string; editor: Editor }) {
         <option value="http">HTTP</option>
         <option value="websocket">WebSocket</option>
       </select>
-      {!ws && <input
-        list="http-methods"
-        value={draft.method}
-        aria-label="HTTP method"
-        spellCheck={false}
-        onChange={(e) => update(tabKey, (d) => ({ ...d, method: e.target.value.toUpperCase().replace(/\s/g, "") }))}
-        className={cn(
-          "h-8 w-24 rounded-md border border-line bg-app px-2 font-mono text-xs font-semibold outline-none focus:border-accent",
-          methodClass(draft.method),
-        )}
-      />}
-      <datalist id="http-methods">
-        {COMMON_METHODS.map((m) => (
-          <option key={m} value={m} />
-        ))}
-      </datalist>
+      {!ws && <MethodPicker value={draft.method} onChange={(method) => update(tabKey, (d) => ({ ...d, method }))} />}
       <input
         value={draft.url}
         aria-label="URL"
