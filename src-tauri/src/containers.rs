@@ -62,7 +62,9 @@ pub fn meta_path(dir: &Path, kind: ItemKind) -> PathBuf {
     })
 }
 
-fn check_version(map: &Map<String, Value>) -> AppResult<()> {
+/// Refuses files written by a newer format version, which this build might
+/// not round-trip correctly.
+pub(crate) fn check_version(map: &Map<String, Value>) -> AppResult<()> {
     if let Some(v) = map.get("formatVersion").and_then(Value::as_u64)
         && v > SUPPORTED_FORMAT_VERSION as u64
     {

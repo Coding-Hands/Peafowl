@@ -466,7 +466,9 @@ export const useApp = create<AppState>((set, get) => {
     renameItem: async (path) => {
       const node = findNode(get().workspace?.collections ?? [], path);
       const name = await get().askName({ title: "Rename", label: "Name", initial: node?.name ?? "", confirmLabel: "Rename" });
-      if (!name || name === node?.name) return;
+      // Renaming to the same name still runs: it renames the file to match
+      // the name if they differ (for example after a hand edit).
+      if (!name) return;
       await run(async () => {
         const change = await ipc.renameItem(ws().path, path, name);
         applyRemap(path, change.path);

@@ -6,19 +6,23 @@
 //! ID, environment ID and variable name. `environments/<name>.local.json`
 //! (gitignored) holds per-user overrides of non-secret values.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
+use crate::containers::check_version;
 use crate::error::{AppError, AppResult};
 use crate::fsutil::{
-    file_stem_for, read_object, read_object_or_empty, to_pretty_json, unique_child, write_atomic,
-    write_merged,
+    file_stem_for, read_object, read_object_or_empty, read_raw_fields, to_pretty_json,
+    unique_child, write_atomic, write_merged, write_merged_raw,
 };
 use crate::model::{str_field, validate_variable_names};
+use crate::rawjson;
 use crate::secrets::{SecretStore, StorageMode, env_key};
 use crate::workspace::{
     ENVIRONMENTS_DIR, MANIFEST_FILE, SUPPORTED_FORMAT_VERSION, WorkspaceWarning,
@@ -189,12 +193,24 @@ pub fn list(workspace: &Path) -> (Vec<EnvSummary>, Vec<WorkspaceWarning>) {
         let path = entry.path();
         let rel = rel_of(&path);
         match read_object(&path) {
-            Ok(map) => envs.push(EnvSummary {
+            Ok(map) => envs.push({
+                if let Some(v) = map.get("formatVersion").and_then(Value::as_u64)
+                    && v > SUPPORTED_FORMAT_VERSION as u64
+                {
+                    warnings.push(WorkspaceWarning {
+                        path: rel.clone(),
+                        message: format!(
+                            "Uses format version {v}; this app supports up to {SUPPORTED_FORMAT_VERSION}, so it can't be edited here."
+                        ),
+                    });
+                }
+                EnvSummary {
                 id: str_field(&map, "id"),
                 name: str_field(&map, "name")
                     .filter(|n| !n.trim().is_empty())
                     .unwrap_or_else(|| name.trim_end_matches(ENV_SUFFIX).to_string()),
                 path: rel,
+            }
             }),
             Err(e) => warnings.push(WorkspaceWarning {
                 path: rel,
@@ -238,6 +254,7 @@ pub fn workspace_id(workspace: &Path) -> AppResult<String> {
 pub fn read(workspace: &Path, secrets: &SecretStore, rel: &str) -> AppResult<EnvironmentDoc> {
     let file = resolve(workspace, rel)?;
     let map = read_object(&file)?;
+    check_version(&map)?;
     let id = str_field(&map, "id");
     let ws_id = str_field(&read_object(&workspace.join(MANIFEST_FILE))?, "id");
     let locals = local_values(&local_path(&file));
@@ -311,6 +328,7 @@ pub fn save(
     validate_variable_names(vars.iter().map(|v| v.name.as_str()))?;
     let mut file = resolve(workspace, rel)?;
     let existing = read_object(&file)?;
+    check_version(&existing)?;
     let old_vars = disk_vars(&existing);
     let env_id = str_field(&existing, "id").unwrap_or_else(|| Uuid::now_v7().to_string());
     let needs_secrets = vars.iter().any(|v| v.secret) || old_vars.iter().any(|v| v.secret);
@@ -367,21 +385,41 @@ pub fn save(
         }
     }
 
-    // Phase 2: write the files.
-    let shared: Vec<Value> = vars
+    // Phase 2: write the files. Each variable keeps the unknown keys of the
+    // existing variable it was edited from (matched by its original name).
+    // `value` is a known key, so a value is never carried over to a secret.
+    let raw_vars = read_raw_fields(&file)
+        .and_then(|r| r.get("variables").and_then(rawjson::items))
+        .unwrap_or_default();
+    let mut raw_vars: Vec<Option<Box<RawValue>>> = raw_vars.into_iter().map(Some).collect();
+    let shared: Vec<String> = vars
         .iter()
         .map(|v| {
-            let mut m = Map::new();
-            m.insert("name".into(), Value::String(v.name.trim().into()));
+            let name = v.name.trim();
+            let old_name = v.original_name.as_deref().map(str::trim).unwrap_or(name);
+            let matched = raw_vars
+                .iter_mut()
+                .find(|o| {
+                    o.as_deref()
+                        .and_then(rawjson::entries)
+                        .and_then(|e| e.get("name").and_then(rawjson::as_str))
+                        .is_some_and(|n| n.trim() == old_name)
+                })
+                .and_then(Option::take);
+            let mut entries = vec![("name".to_string(), Value::String(name.into()).to_string())];
             if v.secret {
-                m.insert("secret".into(), Value::Bool(true));
+                entries.push(("secret".into(), "true".into()));
             } else {
-                m.insert("value".into(), Value::String(v.value.clone()));
+                entries.push(("value".into(), Value::String(v.value.clone()).to_string()));
             }
             if !v.enabled {
-                m.insert("enabled".into(), Value::Bool(false));
+                entries.push(("enabled".into(), "false".into()));
             }
-            Value::Object(m)
+            rawjson::merge_unknown(
+                entries,
+                matched.as_deref(),
+                &["name", "value", "secret", "enabled"],
+            )
         })
         .collect();
     let mut owned = Map::new();
@@ -394,8 +432,9 @@ pub fn save(
     );
     owned.insert("id".into(), Value::String(env_id.clone()));
     owned.insert("name".into(), Value::String(name.into()));
-    owned.insert("variables".into(), Value::Array(shared));
-    write_merged(&file, &existing, owned, &[], CANONICAL_KEYS)?;
+    let mut owned_raw = HashMap::new();
+    owned_raw.insert("variables".to_string(), format!("[{}]", shared.join(",")));
+    write_merged_raw(&file, &existing, owned, owned_raw, &[], CANONICAL_KEYS)?;
 
     let locals: Vec<Value> = vars
         .iter()
@@ -631,6 +670,66 @@ mod tests {
             enabled: true,
             secret_value: update,
         }
+    }
+
+    #[test]
+    fn newer_format_versions_are_listed_but_not_edited() {
+        let (dir, store, rel) = setup();
+        let path = dir.path().join(&rel);
+        fs::write(
+            &path,
+            r#"{ "formatVersion": 2, "id": "e", "name": "Dev", "variables": [] }"#,
+        )
+        .unwrap();
+        let (envs, warnings) = list(dir.path());
+        assert_eq!(envs.len(), 1);
+        assert!(warnings[0].message.contains("format version 2"));
+        assert!(matches!(
+            read(dir.path(), &store, &rel),
+            Err(AppError::UnsupportedFormatVersion { found: 2, .. })
+        ));
+        assert!(save(dir.path(), &store, &rel, "Dev", &[]).is_err());
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("\"formatVersion\": 2")
+        );
+    }
+
+    #[test]
+    fn variables_keep_unknown_fields() {
+        let (dir, store, rel) = setup();
+        let path = dir.path().join(&rel);
+        fs::write(
+            &path,
+            r#"{ "formatVersion": 1, "id": "e", "name": "Dev", "variables": [
+                { "name": "a", "value": "1", "x-doc": "kept" },
+                { "name": "b", "value": "2", "x-big": 12345678901234567890123 },
+                { "name": "c", "value": "3", "x-gone": true }
+            ] }"#,
+        )
+        .unwrap();
+        let mut renamed = var("b2", "2", false, SecretUpdate::Keep);
+        renamed.original_name = Some("b".into());
+        save(
+            dir.path(),
+            &store,
+            &rel,
+            "Dev",
+            &[var("a", "", true, SecretUpdate::Keep), renamed],
+        )
+        .unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        let v: Value = serde_json::from_str(&text).unwrap();
+        // Turned into a secret: unknown fields stay, the value doesn't.
+        assert_eq!(v["variables"][0]["x-doc"], "kept");
+        assert_eq!(v["variables"][0]["secret"], true);
+        assert!(v["variables"][0].get("value").is_none());
+        // Renamed: follows its original name, numbers exact.
+        assert_eq!(v["variables"][1]["name"], "b2");
+        assert!(text.contains("\"x-big\": 12345678901234567890123"));
+        // Removed variables take their fields with them.
+        assert!(!text.contains("x-gone"));
     }
 
     #[test]

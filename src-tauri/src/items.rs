@@ -417,6 +417,24 @@ mod tests {
     }
 
     #[test]
+    fn rename_to_the_same_name_realigns_a_drifted_file_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = dir.path();
+        fs::create_dir_all(w.join("collections/A")).unwrap();
+        fs::write(
+            w.join("collections/A/Old.request.json"),
+            r#"{ "id": "r", "name": "New name", "order": 1000 }"#,
+        )
+        .unwrap();
+        let rel = rename(w, "collections/A/Old.request.json", "New name").unwrap();
+        assert_eq!(rel, "collections/A/New name.request.json");
+        assert!(w.join(&rel).is_file());
+        assert!(!w.join("collections/A/Old.request.json").exists());
+        // Already aligned: nothing moves.
+        assert_eq!(rename(w, &rel, "New name").unwrap(), rel);
+    }
+
+    #[test]
     fn create_items_in_order_with_ids() {
         let d = ws();
         let w = d.path();

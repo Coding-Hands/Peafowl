@@ -67,8 +67,8 @@ Creating a workspace in the app writes the manifest and empty
 
 - **`formatVersion`**: currently `1`; assumed to be `1` when absent, and
   never changed by a save. A workspace whose manifest has a newer version
-  doesn't open. Items with a newer version are shown with a warning but
-  can't be edited.
+  doesn't open. Collections, folders, requests and environments with a
+  newer version are shown with a warning but can't be edited.
 - **`id`**: a UUID (the app generates lowercase UUID v7). Generated when an
   item is created or first saved, and never changed by renames or moves.
   The workspace and environment IDs also key the secrets stored on each
@@ -215,7 +215,7 @@ workspace.
 | `formatVersion` | integer | Format version. |
 | `id` | string | Environment ID. |
 | `name` | string | Display name; the file name follows it. |
-| `variables` | array | `{ "name", "value", "enabled": false }`, or `{ "name", "secret": true }` for a secret. |
+| `variables` | array | `{ "name", "value", "enabled": false }`, or `{ "name", "secret": true }` for a secret. Other keys on a variable are kept when it's edited or renamed. |
 
 ```json
 {
@@ -290,6 +290,9 @@ Precedence, lowest to highest:
   become `-`, names are trimmed and limited to 80 characters, reserved
   Windows names get a `_` suffix, and clashes get ` 2`, ` 3`, … Display
   names themselves can be up to 200 characters.
+- The `name` key is what the app shows; the file name is only cosmetic. If
+  they drift apart (for example after editing `name` by hand), **Rename**
+  in the tree renames the file to match, even when the name is unchanged.
 
 ## Import metadata
 
