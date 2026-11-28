@@ -58,7 +58,7 @@ describe("run reports", () => {
 
   it("writes JSON without response bodies", () => {
     const report = JSON.parse(jsonReport(summary(results), meta));
-    expect(report).toMatchObject({ report: "chapi-client-run", version: 1, name: "Shop", environment: "Dev", startedAt: "2026-11-28T09:00:00.000Z" });
+    expect(report).toMatchObject({ report: "peafowl-run", version: 1, name: "Shop", environment: "Dev", startedAt: "2026-11-28T09:00:00.000Z" });
     expect(report.results).toHaveLength(3);
     expect(report.results[0].tests[1]).toEqual({ name: "has id", passed: false, error: 'expected <a> & "b"' });
     expect(report.results[0].logs[0].text).toBe("hi <there>");

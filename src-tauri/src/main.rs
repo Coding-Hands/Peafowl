@@ -3,8 +3,8 @@
 
 fn main() {
     // Git runs this same executable as GIT_ASKPASS for app-stored tokens.
-    if let Some(code) = chapi_client_lib::askpass_main() {
+    if let Some(code) = peafowl_lib::askpass_main() {
         std::process::exit(code);
     }
-    chapi_client_lib::run()
+    peafowl_lib::run()
 }

@@ -4,10 +4,10 @@ import { describe, expect, it } from "vitest";
 import { isSemver, readVersions, releaseConfig, setVersions, versionProblems } from "./release-lib.mjs";
 
 const files = {
-  packageJson: '{\n  "name": "chapi-client",\n  "private": true,\n  "version": "0.1.0",\n  "dependencies": { "x": "1.0.0" }\n}\n',
-  tauriConf: '{\n  "productName": "CHAPI Client",\n  "version": "0.1.0",\n  "identifier": "x"\n}\n',
-  cargoToml: '[package]\nname = "chapi-client"\nversion = "0.1.0"\n\n[dependencies]\nserde = { version = "1" }\n',
-  cargoLock: '[[package]]\nname = "aaa"\nversion = "0.1.0"\n\n[[package]]\nname = "chapi-client"\nversion = "0.1.0"\ndependencies = []\n',
+  packageJson: '{\n  "name": "peafowl",\n  "private": true,\n  "version": "0.1.0",\n  "dependencies": { "x": "1.0.0" }\n}\n',
+  tauriConf: '{\n  "productName": "Peafowl",\n  "version": "0.1.0",\n  "identifier": "x"\n}\n',
+  cargoToml: '[package]\nname = "peafowl"\nversion = "0.1.0"\n\n[dependencies]\nserde = { version = "1" }\n',
+  cargoLock: '[[package]]\nname = "aaa"\nversion = "0.1.0"\n\n[[package]]\nname = "peafowl"\nversion = "0.1.0"\ndependencies = []\n',
 };
 
 describe("release versions", () => {
@@ -54,8 +54,8 @@ describe("release config", () => {
     expect(none.notes.join(" ")).toMatch(/Updater not configured.*unsigned/s);
 
     // Without the private key the updater artifacts can't be signed.
-    expect(releaseConfig({ TAURI_UPDATER_PUBKEY: "PUBKEY", GITHUB_REPOSITORY: "acme/chapi" }).config.plugins).toEqual({});
-    const full = releaseConfig({ TAURI_UPDATER_PUBKEY: "PUBKEY", TAURI_SIGNING_PRIVATE_KEY: "SECRET", GITHUB_REPOSITORY: "acme/chapi", WINDOWS_CERTIFICATE_THUMBPRINT: "ABC123" });
+    expect(releaseConfig({ TAURI_UPDATER_PUBKEY: "PUBKEY", GITHUB_REPOSITORY: "acme/peafowl" }).config.plugins).toEqual({});
+    const full = releaseConfig({ TAURI_UPDATER_PUBKEY: "PUBKEY", TAURI_SIGNING_PRIVATE_KEY: "SECRET", GITHUB_REPOSITORY: "acme/peafowl", WINDOWS_CERTIFICATE_THUMBPRINT: "ABC123" });
     expect(full.notes).toEqual([]);
     expect(full.config).toEqual({
       bundle: {
@@ -63,7 +63,7 @@ describe("release config", () => {
         windows: { certificateThumbprint: "ABC123", digestAlgorithm: "sha256", timestampUrl: "http://timestamp.digicert.com" },
       },
       plugins: {
-        updater: { pubkey: "PUBKEY", endpoints: ["https://github.com/acme/chapi/releases/latest/download/latest.json"], windows: { installMode: "passive" } },
+        updater: { pubkey: "PUBKEY", endpoints: ["https://github.com/acme/peafowl/releases/latest/download/latest.json"], windows: { installMode: "passive" } },
       },
     });
 

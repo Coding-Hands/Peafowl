@@ -388,7 +388,7 @@ async fn bind_loopback(configured: &str) -> AppResult<(TcpListener, String, Stri
     Ok((listener, configured.to_string(), url.path().to_string()))
 }
 
-const PAGE_OK: &str = "Signed in. You can close this tab and return to CHAPI Client.";
+const PAGE_OK: &str = "Signed in. You can close this tab and return to Peafowl.";
 
 fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -433,7 +433,7 @@ async fn wait_for_callback(
         let url = Url::parse(&format!("http://loopback{target}")).ok();
         let reply = |status: &str, message: &str| {
             let body = format!(
-                "<!doctype html><meta charset=utf-8><title>CHAPI Client</title><body style=\"font-family:system-ui;margin:3rem\"><p>{}</p>",
+                "<!doctype html><meta charset=utf-8><title>Peafowl</title><body style=\"font-family:system-ui;margin:3rem\"><p>{}</p>",
                 html_escape(message)
             );
             format!(
@@ -486,7 +486,7 @@ async fn token_request(r: &Resolved, mut params: Vec<(&str, String)>) -> AppResu
     }
     let client = reqwest::Client::builder()
         .timeout(TOKEN_TIMEOUT)
-        .user_agent(concat!("CHAPIClient/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Peafowl/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| err(e.to_string()))?;
     let mut req = client.post(url).header("Accept", "application/json");

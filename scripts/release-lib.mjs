@@ -9,7 +9,7 @@ export function isSemver(v) {
 /** The app version in each manifest. */
 export function readVersions({ packageJson, tauriConf, cargoToml, cargoLock }) {
   const pkgSection = cargoToml.match(/\[package\][\s\S]*?^version\s*=\s*"([^"]+)"/m);
-  const lock = cargoLock?.match(/\[\[package\]\]\s*\nname = "chapi-client"\s*\nversion = "([^"]+)"/);
+  const lock = cargoLock?.match(/\[\[package\]\]\s*\nname = "peafowl"\s*\nversion = "([^"]+)"/);
   return {
     "package.json": JSON.parse(packageJson).version,
     "src-tauri/tauri.conf.json": JSON.parse(tauriConf).version,
@@ -30,7 +30,7 @@ export function setVersions(files, version) {
     tauriConf: replaceOnce(files.tauriConf, /^(\s*"version":\s*")[^"]+(")/m, "tauri.conf.json"),
     cargoToml: replaceOnce(files.cargoToml, /(\[package\][\s\S]*?^version\s*=\s*")[^"]+(")/m, "Cargo.toml"),
     ...(files.cargoLock !== undefined
-      ? { cargoLock: replaceOnce(files.cargoLock, /(\[\[package\]\]\s*\nname = "chapi-client"\s*\nversion = ")[^"]+(")/, "Cargo.lock") }
+      ? { cargoLock: replaceOnce(files.cargoLock, /(\[\[package\]\]\s*\nname = "peafowl"\s*\nversion = ")[^"]+(")/, "Cargo.lock") }
       : {}),
   };
 }

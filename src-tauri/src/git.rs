@@ -29,8 +29,8 @@ const MAX_DIFF_BYTES: usize = 2 * 1024 * 1024;
 pub const MIN_VERSION: (u32, u32) = (2, 25);
 
 /// Environment variable that puts this executable in askpass mode.
-pub const ASKPASS_KEY_ENV: &str = "CHAPI_ASKPASS_KEY";
-pub const ASKPASS_USER_ENV: &str = "CHAPI_ASKPASS_USER";
+pub const ASKPASS_KEY_ENV: &str = "PEAFOWL_ASKPASS_KEY";
+pub const ASKPASS_USER_ENV: &str = "PEAFOWL_ASKPASS_USER";
 
 fn git_err(message: impl Into<String>) -> AppError {
     AppError::Git(message.into())

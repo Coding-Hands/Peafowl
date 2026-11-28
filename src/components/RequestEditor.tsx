@@ -454,7 +454,7 @@ function VarsSection({
 function AutoHeaders({ doc }: { doc: RequestDoc }) {
   const ct = defaultContentType(doc.body);
   const auto: string[] = [];
-  if (!hasHeader(doc.headers, "user-agent")) auto.push("User-Agent: CHAPIClient/<version>");
+  if (!hasHeader(doc.headers, "user-agent")) auto.push("User-Agent: Peafowl/<version>");
   if (ct && (doc.body.type === "multipart" || !hasHeader(doc.headers, "content-type"))) auto.push(`Content-Type: ${ct}`);
   if (!auto.length) return null;
   return (

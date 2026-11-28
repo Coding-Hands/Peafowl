@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::error::{AppError, AppResult};
 
-const SERVICE: &str = "CHAPI Client";
+const SERVICE: &str = "Peafowl";
 /// UTF-16 code units per chunk: 1,000 units is at most 2,000 bytes on Windows.
 const CHUNK_UNITS: usize = 1000;
 /// Prefixes that make the stored format self-describing.

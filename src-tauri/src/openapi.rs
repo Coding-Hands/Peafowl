@@ -118,7 +118,7 @@ pub async fn fetch(url: &str) -> AppResult<String> {
     }
     let client = reqwest::Client::builder()
         .timeout(FETCH_TIMEOUT)
-        .user_agent(concat!("CHAPIClient/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Peafowl/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| AppError::Http(e.to_string()))?;
     let response = client

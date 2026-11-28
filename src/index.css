@@ -30,13 +30,13 @@
   --line: #e2e5ea;
   --fg: #1c2027;
   --muted: #646b78;
-  --accent: #2563eb;
+  --accent: #7c3aed; /* brand purple; white text on it passes WCAG AA */
   --accent-fg: #ffffff;
   --danger: #c62828;
   --warn: #a15c00;
   --ok: #1a7f37;
   --info: #0b62c4;
-  --selection: #cfe0ff;
+  --selection: #e4dbff;
   --active-line: #f3f5f8;
   --search-match: #ffe58f;
   --syn-key: #0b5cad;
@@ -57,13 +57,13 @@
   --line: #2d3238;
   --fg: #e6e8eb;
   --muted: #9aa1ab;
-  --accent: #5b8def;
+  --accent: #a78bfa;
   --accent-fg: #0b1020;
   --danger: #ef6b6b;
   --warn: #e0a84a;
   --ok: #4cc38a;
   --info: #6aa8ff;
-  --selection: #2c4a78;
+  --selection: #3d2f6b;
   --active-line: #1d2126;
   --search-match: #5c4a12;
   --syn-key: #7cb7ff;

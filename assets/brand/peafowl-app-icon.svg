@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bodyMain" x1="35%" y1="0%" x2="65%" y2="100%"><stop offset="0%" stop-color="#5AC8FA" /><stop offset="45%" stop-color="#2997F2" /><stop offset="100%" stop-color="#1E65D8" /></linearGradient>
+    <linearGradient id="bodyShadow" x1="20%" y1="20%" x2="80%" y2="95%"><stop offset="0%" stop-color="#288CEB" /><stop offset="100%" stop-color="#1955C4" /></linearGradient>
+    <linearGradient id="crestGold" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#FFD147" /><stop offset="100%" stop-color="#E69538" /></linearGradient>
+    <linearGradient id="crestPurple" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#7E57C2" /><stop offset="100%" stop-color="#56389E" /></linearGradient>
+    <linearGradient id="beakGrad" x1="0%" y1="0%" x2="100%" y2="80%"><stop offset="0%" stop-color="#FFCA4B" /><stop offset="100%" stop-color="#DF953A" /></linearGradient>
+    <linearGradient id="plume1Outer" x1="15%" y1="10%" x2="85%" y2="90%"><stop offset="0%" stop-color="#7CD957" /><stop offset="45%" stop-color="#33B679" /><stop offset="100%" stop-color="#483699" /></linearGradient>
+    <linearGradient id="plume1Gold" x1="0%" y1="0%" x2="80%" y2="80%"><stop offset="0%" stop-color="#FFCE45" /><stop offset="100%" stop-color="#68B86B" /></linearGradient>
+    <linearGradient id="plume1Inner" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#3E58D6" /><stop offset="100%" stop-color="#4E359C" /></linearGradient>
+    <linearGradient id="plume2Outer" x1="5%" y1="10%" x2="90%" y2="85%"><stop offset="0%" stop-color="#14B89A" /><stop offset="45%" stop-color="#2866C9" /><stop offset="100%" stop-color="#3A2885" /></linearGradient>
+    <linearGradient id="plume2Gold" x1="0%" y1="20%" x2="80%" y2="80%"><stop offset="0%" stop-color="#FFCE45" /><stop offset="100%" stop-color="#5EB97A" /></linearGradient>
+    <linearGradient id="plume2Inner" x1="0%" y1="15%" x2="90%" y2="85%"><stop offset="0%" stop-color="#306AD9" /><stop offset="100%" stop-color="#3A2885" /></linearGradient>
+    <linearGradient id="plume3Outer" x1="0%" y1="50%" x2="100%" y2="50%"><stop offset="0%" stop-color="#FCC43E" /><stop offset="38%" stop-color="#E5B749" /><stop offset="62%" stop-color="#5B42B5" /><stop offset="100%" stop-color="#3D268A" /></linearGradient>
+    <linearGradient id="plume3Teal" x1="0%" y1="50%" x2="100%" y2="50%"><stop offset="0%" stop-color="#19BCA3" /><stop offset="70%" stop-color="#3B87B8" /><stop offset="100%" stop-color="#5C44B8" /></linearGradient>
+    <linearGradient id="plume4Outer" x1="5%" y1="85%" x2="90%" y2="20%"><stop offset="0%" stop-color="#13B596" /><stop offset="48%" stop-color="#2275C7" /><stop offset="100%" stop-color="#2747B0" /></linearGradient>
+    <linearGradient id="plume4Gold" x1="0%" y1="80%" x2="85%" y2="25%"><stop offset="0%" stop-color="#FFCA42" /><stop offset="100%" stop-color="#55B57B" /></linearGradient>
+    <linearGradient id="plume4Inner" x1="10%" y1="75%" x2="90%" y2="25%"><stop offset="0%" stop-color="#2D6ED6" /><stop offset="100%" stop-color="#2747B0" /></linearGradient>
+  <linearGradient id="tileBg" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#26285A" /><stop offset="100%" stop-color="#141530" /></linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tileBg)" />
+  <svg x="170" y="170" width="684" height="684" viewBox="96 46 864 864">
+  <g id="peafowl">
+    <g id="crest" stroke-linecap="round" fill="none">
+      <path d="M758 300 C748 262, 736 226, 721 196" stroke="#2A8DEB" stroke-width="9" />
+      <path d="M775 296 C772 252, 769 212, 765 170" stroke="#2A8DEB" stroke-width="9" />
+      <path d="M792 300 C798 262, 806 228, 815 196" stroke="#2A8DEB" stroke-width="9" />
+      <ellipse cx="718" cy="182" rx="17" ry="22" transform="rotate(-24 718 182)" fill="url(#crestPurple)" stroke="none" />
+      <ellipse cx="764" cy="152" rx="19" ry="25" fill="url(#crestGold)" stroke="none" />
+      <ellipse cx="818" cy="182" rx="17" ry="22" transform="rotate(22 818 182)" fill="#19BCA3" stroke="none" />
+    </g>
+    <g id="plume-1">
+      <path d="M500 98 C477 107, 476 146, 502 186 C530 229, 598 278, 639 367 C647 341, 657 319, 667 302 C662 245, 634 176, 592 133 C556 97, 520 90, 500 98 Z" fill="url(#plume1Outer)" />
+      <path d="M542 153 C532 162, 536 187, 556 213 C577 240, 610 264, 628 286 C627 254, 616 212, 594 182 C574 156, 552 145, 542 153 Z" fill="url(#plume1Gold)" />
+      <path d="M567 183 C558 191, 563 213, 581 236 C598 258, 622 276, 634 294 C633 266, 624 231, 606 206 C590 185, 575 177, 567 183 Z" fill="url(#plume1Inner)" />
+    </g>
+    <g id="plume-2">
+      <path d="M302 204 C280 227, 293 292, 344 340 C395 388, 535 415, 656 516 C633 438, 588 338, 518 273 C446 206, 333 172, 302 204 Z" fill="url(#plume2Outer)" />
+      <path d="M374 258 C355 276, 366 322, 405 356 C444 390, 504 404, 545 426 C527 386, 495 335, 456 298 C421 265, 390 243, 374 258 Z" fill="url(#plume2Gold)" />
+      <path d="M414 281 C397 297, 408 338, 444 369 C479 399, 532 411, 566 432 C550 396, 521 350, 486 317 C454 287, 428 268, 414 281 Z" fill="url(#plume2Inner)" />
+    </g>
+    <g id="plume-3">
+      <path d="M163 513 C162 574, 223 618, 298 609 C375 599, 495 521, 646 544 C568 482, 445 421, 342 415 C242 409, 164 453, 163 513 Z" fill="url(#plume3Outer)" />
+      <path d="M251 509 C251 545, 291 571, 341 564 C392 557, 462 518, 525 524 C477 492, 409 459, 349 456 C291 453, 251 474, 251 509 Z" fill="url(#plume3Teal)" />
+      <path d="M312 509 C312 529, 332 544, 355 542 C376 540, 392 522, 403 509 C392 496, 376 478, 355 476 C332 474, 312 489, 312 509 Z" fill="#462EB2" />
+    </g>
+    <g id="plume-4">
+      <path d="M253 785 C295 824, 392 827, 476 785 C558 744, 636 668, 697 586 C618 559, 513 561, 427 605 C339 650, 279 732, 253 785 Z" fill="url(#plume4Outer)" />
+      <path d="M366 742 C392 769, 456 769, 512 738 C566 708, 610 656, 645 612 C595 604, 529 612, 474 642 C418 673, 346 721, 366 742 Z" fill="url(#plume4Gold)" />
+      <path d="M406 717 C429 740, 486 739, 535 711 C582 684, 621 638, 651 600 C607 593, 549 601, 501 628 C452 655, 389 699, 406 717 Z" fill="url(#plume4Inner)" />
+    </g>
+    <g id="body-group">
+      <path d="M869 348 C884 364, 894 388, 895 411 C876 402, 855 393, 840 388 C852 377, 862 363, 869 348 Z" fill="url(#beakGrad)" />
+      <path d="M775 268 C714 268, 667 325, 667 402 C667 458, 699 505, 699 558 C699 642, 624 756, 507 836 C614 858, 745 832, 811 748 C866 678, 858 576, 804 502 C776 463, 752 442, 752 414 C752 397, 761 387, 768 384 C782 396, 800 403, 818 401 C843 398, 862 377, 871 350 C866 303, 826 268, 775 268 Z" fill="url(#bodyMain)" />
+      <path d="M792 486 C822 536, 825 608, 792 672 C755 744, 668 806, 542 840 C640 854, 752 824, 811 748 C866 678, 858 576, 804 502 C800 496, 796 491, 792 486 Z" fill="url(#bodyShadow)" opacity="0.55" />
+      <circle cx="806" cy="338" r="16.5" fill="#101533" />
+    </g>
+  </g>
+  </svg>
+</svg>

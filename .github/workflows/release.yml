@@ -128,7 +128,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
-          releaseName: CHAPI Client v__VERSION__
+          releaseName: Peafowl v__VERSION__
           releaseBody: See CHANGELOG.md for what changed. Installers are below.
           releaseDraft: true
           prerelease: ${{ contains(github.ref_name, '-') }}
@@ -151,7 +151,7 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev
           cargo install cargo-cyclonedx --locked
-          cargo cyclonedx --manifest-path src-tauri/Cargo.toml --format json --override-filename chapi-client.rust.cdx
+          cargo cyclonedx --manifest-path src-tauri/Cargo.toml --format json --override-filename peafowl.rust.cdx
           pnpm install --frozen-lockfile
           pnpm licenses list --prod --json > third-party-npm-licenses.json
       - name: Upload to the release
@@ -159,4 +159,4 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version=$(node -p "require('./package.json').version")
-          gh release upload "v${version}" src-tauri/chapi-client.rust.cdx.json third-party-npm-licenses.json --clobber
+          gh release upload "v${version}" src-tauri/peafowl.rust.cdx.json third-party-npm-licenses.json --clobber

@@ -5,6 +5,7 @@ import { useGit } from "../store/git";
 import { selectedEnvironment, selectEnvironments, useApp } from "../store/app";
 import { cn, isMac, shortcutLabel } from "../lib/utils";
 import { IconButton, Kbd } from "./ui";
+import markUrl from "../../assets/brand/peafowl-mark.svg";
 
 /**
  * The window's title bar. The native frame is turned off (tauri.conf.json),
@@ -78,21 +79,9 @@ function inTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-/** The product mark: a request arrow inside braces. */
+/** The product mark (the simplified logo, made for small sizes). */
 function AppMark() {
-  return (
-    <svg data-tauri-drag-region viewBox="0 0 24 24" className="mr-1 size-5 shrink-0" aria-hidden>
-      <rect width="24" height="24" rx="6" fill="var(--accent)" />
-      <path
-        d="M8.5 6.5c-1.4 0-2 .7-2 2v1.6c0 .9-.4 1.4-1.3 1.9.9.5 1.3 1 1.3 1.9v1.6c0 1.3.6 2 2 2M15.5 6.5c1.4 0 2 .7 2 2v1.6c0 .9.4 1.4 1.3 1.9-.9.5-1.3 1-1.3 1.9v1.6c0 1.3-.6 2-2 2"
-        fill="none"
-        stroke="var(--accent-fg)"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-      />
-      <path d="M10 12h4.2m-1.6-1.8 1.8 1.8-1.8 1.8" fill="none" stroke="var(--accent-fg)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
+  return <img data-tauri-drag-region src={markUrl} alt="" draggable={false} className="mr-1 size-5 shrink-0" />;
 }
 
 /** Minimize, maximize/restore and close, drawn like the Windows caption buttons. */

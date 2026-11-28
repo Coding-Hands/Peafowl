@@ -8,6 +8,12 @@ release notes of the GitHub release, so paste the entry there too.
 
 First release candidate, built milestone by milestone (plan §11).
 
+### Brand
+
+- The app is now **Peafowl** (it was developed as "CHAPI Client"), with
+  its own logo, app icons and a purple accent colour. App ID
+  `dev.peafowl.app`; the default User-Agent is `Peafowl/<version>`.
+
 ### Workspaces, requests and collections (M1–M3)
 
 - Workspaces are folders of plain JSON files designed for Git, with stable

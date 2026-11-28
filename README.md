@@ -1,4 +1,6 @@
-# CHAPI Client
+<p align="center"><img src="assets/brand/peafowl.svg" width="128" alt=""></p>
+
+<h1 align="center">Peafowl</h1>
 
 An open-source, local-first desktop API client. Collections are plain files
 designed to live in Git, so teams collaborate with the Git hosting they
@@ -6,7 +8,6 @@ already use. No account, server or subscription is required.
 
 > **Status:** early development, milestone M11 (packaging and release automation). The product and technical plan is in
 > [api_client_product_technical_plan.md](api_client_product_technical_plan.md).
-> "CHAPI Client" is a working name.
 
 ## What works today
 
@@ -277,6 +278,11 @@ Build a debug binary without installers: `pnpm tauri build --debug --no-bundle`.
 Build installers for your OS: `pnpm tauri build`. Releases are built and
 signed by CI; see [docs/releasing.md](docs/releasing.md).
 
+The logo lives in `assets/brand/` as SVG: `peafowl.svg` (full logo),
+`peafowl-mark.svg` (simplified for 32 px and below) and
+`peafowl-app-icon.svg` (on a tile, for macOS). After changing them, run
+`node scripts/icons.mjs` to regenerate `src-tauri/icons/`.
+
 ## Project structure
 
 | Path | Contents |
@@ -299,7 +305,8 @@ signed by CI; see [docs/releasing.md](docs/releasing.md).
 | `src-tauri/src/runner.rs` | Collection runner, data files |
 | `src-tauri/src/ws.rs` | WebSocket client |
 | `src-tauri/src/updates.rs`, `crash.rs` | In-app updates, local crash reports |
-| `scripts/` | Version bump/check and release configuration |
+| `scripts/` | Version bump/check, release configuration, icon generation |
+| `assets/brand/` | Logo sources (SVG) |
 | `.github/workflows/` | CI (all platforms) and the release workflow |
 | `src/lib/reports.ts` | JSON and JUnit XML run reports |
 | `src/interop/` | Postman, Bruno and cURL conversion |
@@ -312,7 +319,7 @@ signed by CI; see [docs/releasing.md](docs/releasing.md).
 | `src-tauri/src/paths.rs` | Validation of paths received from the UI |
 | `src-tauri/src/settings.rs` | Local preferences and recent workspaces |
 | `src-tauri/src/lib.rs` | Tauri commands and app setup |
-| `src-tauri/capabilities/` | Frontend permissions (only the native folder picker) |
+| `src-tauri/capabilities/` | Frontend permissions (native dialogs and the title bar's window controls) |
 
 ## Security notes
 

@@ -15,7 +15,7 @@ const KEEP: usize = 20;
 /// Report text for a panic. Contains no request data or variable values.
 pub fn report(version: &str, message: &str, location: &str, backtrace: &str) -> String {
     format!(
-        "CHAPI Client crash report\n\
+        "Peafowl crash report\n\
          Version: {version}\n\
          OS: {} {}\n\
          Time (Unix ms): {}\n\

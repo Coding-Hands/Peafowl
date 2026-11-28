@@ -30,7 +30,7 @@ const MAX_DISPLAY_BYTES: usize = 10 * 1024 * 1024;
 const STORE_MAX_ENTRIES: usize = 20;
 const STORE_MAX_BYTES: usize = 256 * 1024 * 1024;
 
-const APP_USER_AGENT: &str = concat!("CHAPIClient/", env!("CARGO_PKG_VERSION"));
+const APP_USER_AGENT: &str = concat!("Peafowl/", env!("CARGO_PKG_VERSION"));
 
 // ---------------------------------------------------------------------------
 // IPC types
@@ -1028,7 +1028,7 @@ mod tests {
         // `.invalid` never resolves (RFC 6761), so this fails at DNS lookup. (A
         // closed local port is not portable: some firewalls silently drop the
         // connection attempt instead of refusing it.)
-        let mut r = req("GET", "http://chapi-client-test.invalid/".into());
+        let mut r = req("GET", "http://peafowl-test.invalid/".into());
         r.settings.timeout_ms = Some(10_000);
         let err = HttpEngine::new().send(r, &[]).await.unwrap_err();
         assert!(matches!(err, AppError::Connection(_)), "{err:?}");

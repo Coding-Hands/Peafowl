@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="140 82 792 792" width="64" height="64">
+  <defs>
+    <linearGradient id="bodyMain" x1="35%" y1="0%" x2="65%" y2="100%"><stop offset="0%" stop-color="#5AC8FA" /><stop offset="45%" stop-color="#2997F2" /><stop offset="100%" stop-color="#1E65D8" /></linearGradient>
+    <linearGradient id="bodyShadow" x1="20%" y1="20%" x2="80%" y2="95%"><stop offset="0%" stop-color="#288CEB" /><stop offset="100%" stop-color="#1955C4" /></linearGradient>
+    <linearGradient id="crestGold" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#FFD147" /><stop offset="100%" stop-color="#E69538" /></linearGradient>
+    <linearGradient id="crestPurple" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#7E57C2" /><stop offset="100%" stop-color="#56389E" /></linearGradient>
+    <linearGradient id="beakGrad" x1="0%" y1="0%" x2="100%" y2="80%"><stop offset="0%" stop-color="#FFCA4B" /><stop offset="100%" stop-color="#DF953A" /></linearGradient>
+    <linearGradient id="plume1Outer" x1="15%" y1="10%" x2="85%" y2="90%"><stop offset="0%" stop-color="#7CD957" /><stop offset="45%" stop-color="#33B679" /><stop offset="100%" stop-color="#483699" /></linearGradient>
+    <linearGradient id="plume1Gold" x1="0%" y1="0%" x2="80%" y2="80%"><stop offset="0%" stop-color="#FFCE45" /><stop offset="100%" stop-color="#68B86B" /></linearGradient>
+    <linearGradient id="plume1Inner" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#3E58D6" /><stop offset="100%" stop-color="#4E359C" /></linearGradient>
+    <linearGradient id="plume2Outer" x1="5%" y1="10%" x2="90%" y2="85%"><stop offset="0%" stop-color="#14B89A" /><stop offset="45%" stop-color="#2866C9" /><stop offset="100%" stop-color="#3A2885" /></linearGradient>
+    <linearGradient id="plume2Gold" x1="0%" y1="20%" x2="80%" y2="80%"><stop offset="0%" stop-color="#FFCE45" /><stop offset="100%" stop-color="#5EB97A" /></linearGradient>
+    <linearGradient id="plume2Inner" x1="0%" y1="15%" x2="90%" y2="85%"><stop offset="0%" stop-color="#306AD9" /><stop offset="100%" stop-color="#3A2885" /></linearGradient>
+    <linearGradient id="plume3Outer" x1="0%" y1="50%" x2="100%" y2="50%"><stop offset="0%" stop-color="#FCC43E" /><stop offset="38%" stop-color="#E5B749" /><stop offset="62%" stop-color="#5B42B5" /><stop offset="100%" stop-color="#3D268A" /></linearGradient>
+    <linearGradient id="plume3Teal" x1="0%" y1="50%" x2="100%" y2="50%"><stop offset="0%" stop-color="#19BCA3" /><stop offset="70%" stop-color="#3B87B8" /><stop offset="100%" stop-color="#5C44B8" /></linearGradient>
+    <linearGradient id="plume4Outer" x1="5%" y1="85%" x2="90%" y2="20%"><stop offset="0%" stop-color="#13B596" /><stop offset="48%" stop-color="#2275C7" /><stop offset="100%" stop-color="#2747B0" /></linearGradient>
+    <linearGradient id="plume4Gold" x1="0%" y1="80%" x2="85%" y2="25%"><stop offset="0%" stop-color="#FFCA42" /><stop offset="100%" stop-color="#55B57B" /></linearGradient>
+    <linearGradient id="plume4Inner" x1="10%" y1="75%" x2="90%" y2="25%"><stop offset="0%" stop-color="#2D6ED6" /><stop offset="100%" stop-color="#2747B0" /></linearGradient>
+  </defs>
+  <g id="peafowl-mark">
+    <path d="M500 98 C477 107, 476 146, 502 186 C530 229, 598 278, 639 367 C647 341, 657 319, 667 302 C662 245, 634 176, 592 133 C556 97, 520 90, 500 98 Z" fill="url(#plume1Outer)" />
+    <path d="M302 204 C280 227, 293 292, 344 340 C395 388, 535 415, 656 516 C633 438, 588 338, 518 273 C446 206, 333 172, 302 204 Z" fill="url(#plume2Outer)" />
+    <path d="M163 513 C162 574, 223 618, 298 609 C375 599, 495 521, 646 544 C568 482, 445 421, 342 415 C242 409, 164 453, 163 513 Z" fill="url(#plume3Outer)" />
+    <path d="M253 785 C295 824, 392 827, 476 785 C558 744, 636 668, 697 586 C618 559, 513 561, 427 605 C339 650, 279 732, 253 785 Z" fill="url(#plume4Outer)" />
+    <g id="body-group">
+      <path d="M869 348 C884 364, 894 388, 895 411 C876 402, 855 393, 840 388 C852 377, 862 363, 869 348 Z" fill="url(#beakGrad)" />
+      <path d="M775 268 C714 268, 667 325, 667 402 C667 458, 699 505, 699 558 C699 642, 624 756, 507 836 C614 858, 745 832, 811 748 C866 678, 858 576, 804 502 C776 463, 752 442, 752 414 C752 397, 761 387, 768 384 C782 396, 800 403, 818 401 C843 398, 862 377, 871 350 C866 303, 826 268, 775 268 Z" fill="url(#bodyMain)" />
+      <circle cx="806" cy="338" r="30" fill="#101533" />
+    </g>
+  </g>
+</svg>

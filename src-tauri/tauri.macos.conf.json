@@ -4,7 +4,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "CHAPI Client",
+        "title": "Peafowl",
         "width": 1280,
         "height": 800,
         "minWidth": 900,

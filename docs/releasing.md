@@ -19,8 +19,9 @@ Rust dependencies and a licence list for the npm dependencies.
 
 - [ ] **Choose a licence** and add `LICENSE` (the repository has none yet).
       Then add `"license"` to `src-tauri/Cargo.toml` and `package.json`.
-- [ ] Check that the product name is available as a trademark (plan §14);
-      "CHAPI Client" is a working name.
+- [ ] Check that "Peafowl" is available as a trademark for software
+      (plan §14; e.g. USPTO and EUIPO, classes 9 and 42), and register
+      `peafowl.dev` and the GitHub organisation.
 - [ ] Set up the secrets below. Without them the workflow still builds, but
       installers are unsigned and the app can't update itself.
 - [ ] Review third-party notices from the SBOM and licence list.
@@ -30,14 +31,14 @@ Rust dependencies and a licence list for the npm dependencies.
 ### Updater signing key (required for in-app updates)
 
 ```sh
-pnpm tauri signer generate -w ~/.tauri/chapi-client.key
+pnpm tauri signer generate -w ~/.tauri/peafowl.key
 ```
 
 - Repository **secret** `TAURI_SIGNING_PRIVATE_KEY`: the contents of
-  `chapi-client.key`. Secret `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: its
+  `peafowl.key`. Secret `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: its
   password.
 - Repository **variable** `TAURI_UPDATER_PUBKEY`: the contents of
-  `chapi-client.key.pub`.
+  `peafowl.key.pub`.
 - **Keep an offline backup of the private key and password.** If they're
   lost, installed copies can never be updated again; users would have to
   reinstall manually.

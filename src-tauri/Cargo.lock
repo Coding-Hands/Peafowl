@@ -595,39 +595,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chapi-client"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "csv",
- "futures-util",
- "getrandom 0.3.4",
- "keyring",
- "regex",
- "reqwest",
- "rquickjs",
- "rustls",
- "rustls-platform-verifier",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
- "tauri-plugin-updater",
- "tauri-plugin-window-state",
- "tempfile",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tokio-tungstenite",
- "trash",
- "uuid",
- "wiremock",
-]
-
-[[package]]
 name = "chrono"
 version = "0.4.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3191,6 +3158,39 @@ dependencies = [
  "redox_syscall",
  "smallvec",
  "windows-link",
+]
+
+[[package]]
+name = "peafowl"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "csv",
+ "futures-util",
+ "getrandom 0.3.4",
+ "keyring",
+ "regex",
+ "reqwest",
+ "rquickjs",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tauri-plugin-updater",
+ "tauri-plugin-window-state",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-tungstenite",
+ "trash",
+ "uuid",
+ "wiremock",
 ]
 
 [[package]]

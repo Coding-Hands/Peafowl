@@ -58,7 +58,7 @@ export interface ReportMeta {
 /** A self-describing JSON report (no response bodies, no variable values). */
 export function jsonReport(summary: RunSummary, meta: ReportMeta): string {
   const report = {
-    report: "chapi-client-run",
+    report: "peafowl-run",
     version: 1,
     name: meta.name,
     path: summary.containerPath,
