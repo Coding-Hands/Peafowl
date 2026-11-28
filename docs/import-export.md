@@ -4,7 +4,7 @@ Formats (plan §6.7):
 
 | Format | Import | Export |
 | --- | --- | --- |
-| OpenAPI 3.0 / 3.1 (and Swagger 2.0) | Yes | Planned (M9) |
+| OpenAPI 3.0 / 3.1 (and Swagger 2.0) | Yes | OpenAPI 3.1 (YAML or JSON) |
 | Postman Collection v2.0 / v2.1 | Yes | v2.1 |
 | Postman environment and globals files | Yes | With a collection export |
 | Bruno collection folder | Yes | Yes |
@@ -55,8 +55,7 @@ Notes:
   `test()` and `vars.set()` code in the post-response script.
 - **Not supported:** Postman dynamic variables (`{{$guid}}`), disabled query
   parameters, saved example responses (request bodies from examples become
-  body examples), GraphQL bodies (imported as JSON `{ query, variables }`),
-  digest/AWS/NTLM/OAuth 1.0 auth and the OAuth 2.0 password and implicit
+  body examples), digest/AWS/NTLM/OAuth 1.0 auth and the OAuth 2.0 password and implicit
   grants. Postman Collection v1 files must be re-exported from Postman as
   v2.1.
 - **cURL.** Bash, Windows cmd (browser "Copy as cURL (cmd)") and PowerShell
@@ -64,3 +63,46 @@ Notes:
   aren't imported and are reported.
 - Import source metadata (format, original IDs) is stored under
   `importedFrom` in the imported files.
+
+## OpenAPI export
+
+**Export… → OpenAPI 3.1** writes paths and operations, path/query/header
+parameters (with examples), request bodies (schemas inferred from JSON
+examples, form and multipart fields), named body examples, auth as security
+schemes, folders as tags, and descriptions. The collection's base URL
+variable (and the environments' values for it) become `servers`. Collection
+and folder headers become header parameters on each operation.
+
+If the collection was imported from a spec, the saved copy is used to carry
+over what the collection doesn't store: responses, components (schemas and
+their `$ref`s), parameter descriptions, `x-` extensions and the API version.
+Otherwise operations get a placeholder `default` response.
+
+The generated document is validated with the same validator used for
+imports; any problems are listed after the export together with what can't
+be represented (scripts, request settings, other variables).
+
+## Checking a spec for changes
+
+For collections imported from OpenAPI, **Check OpenAPI spec for changes…**
+(collection context menu or command palette) compares the copy of the spec
+saved at import time with a new version, from its original URL, another URL
+or a file:
+
+- Operations are matched by `operationId`, or by method and path.
+- The review lists added, removed and changed operations, with what changed
+  (path, method, parameters, request body schema and examples, security,
+  responses), plus document-level changes (version, servers, security
+  schemes). Validation errors and warnings in the new spec are shown
+  separately.
+- Nothing changes until you apply. Changed requests are updated **field by
+  field**: a field (method, URL, body, auth, description, body examples, and
+  each header and variable) is updated only if it still equals what the old
+  spec generated. Fields you edited are kept and listed. Names, scripts, tests
+  and request settings are never changed, and requests with unsaved edits
+  are skipped.
+- New operations are added as requests in the folder named after their tag.
+  Requests for removed operations are only moved to the trash if you check
+  them.
+- The saved spec copy, version and hash are updated, so Git shows the spec
+  diff alongside the request changes.

@@ -16,6 +16,8 @@ import type {
   RunOptions,
   RunSummary,
   SendOutcome,
+  WsOpened,
+  UpdateCheck,
   ItemChange,
   NewItemKind,
   OpenedWorkspace,
@@ -100,6 +102,12 @@ export const ipc = {
   sendRequest: (workspacePath: string, context: RequestContext, request: SendRequest) =>
     invoke<SendOutcome>("send_request", { workspacePath, context, request }),
   clearRuntimeVariables: (workspacePath: string) => invoke<void>("clear_runtime_variables", { workspacePath }),
+  ws: {
+    connect: (workspacePath: string, context: RequestContext, request: SendRequest) =>
+      invoke<WsOpened>("ws_connect", { workspacePath, context, request }),
+    send: (connectionId: string, text: string) => invoke<void>("ws_send", { connectionId, text }),
+    close: (connectionId: string) => invoke<boolean>("ws_close", { connectionId }),
+  },
   runner: {
     /** Shows a native file dialog in Rust; null if cancelled. */
     openDataFile: () => invoke<DataFile | null>("runner_open_data_file"),
@@ -116,6 +124,15 @@ export const ipc = {
     openFile: () => invoke<OpenedSpec | null>("openapi_open_file"),
     readRef: (token: string, path: string) => invoke<string>("openapi_read_ref", { token, path }),
     fetch: (url: string) => invoke<string>("openapi_fetch", { url }),
+    syncInfo: (workspacePath: string, collectionPath: string) =>
+      invoke<{
+        name: string;
+        openapi: Record<string, unknown> | null;
+        specCopy: string | null;
+        requests: { path: string; name: string; folder: string | null; openapi: Record<string, unknown> | null }[];
+      }>("openapi_sync_info", { workspacePath, collectionPath }),
+    syncApply: (workspacePath: string, collectionPath: string, apply: unknown) =>
+      invoke<Workspace>("openapi_sync_apply", { workspacePath, collectionPath, apply }),
     import: (workspacePath: string, plan: unknown) =>
       invoke<{ result: ImportResult; workspace: Workspace }>("import_collection", { workspacePath, plan }),
   },
@@ -160,6 +177,15 @@ export const ipc = {
     setToken: (host: string, username: string, token: string) =>
       invoke<Settings>("git_set_token", { host, username, token }),
     removeToken: (host: string) => invoke<Settings>("git_remove_token", { host }),
+  },
+  updates: {
+    check: () => invoke<UpdateCheck>("check_for_update"),
+    /** Downloads, installs and restarts; progress arrives as `update-progress` events. */
+    install: () => invoke<void>("install_update"),
+  },
+  crashReports: {
+    info: () => invoke<{ count: number; dir: string }>("crash_reports_info"),
+    open: () => invoke<void>("open_crash_reports"),
   },
   /** Shows a native save dialog; resolves to the saved path or null if cancelled. */
   saveResponseBody: (responseId: string) =>

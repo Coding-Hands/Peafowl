@@ -177,3 +177,18 @@ describe("withInheritedHeaders", () => {
     expect(withInheritedHeaders(doc, undefined)).toBe(doc);
   });
 });
+
+describe("parseSse", () => {
+  it("parses events, multi-line data, comments and a pending tail", async () => {
+    const { parseSse } = await import("./http");
+    const text = ": keep-alive\n\nevent: tick\nid: 1\ndata: {\"n\":1}\n\ndata: line 1\r\ndata:line 2\r\n\r\nretry: 3000\n\ndata: partial";
+    expect(parseSse(text)).toEqual({
+      events: [
+        { event: "tick", data: '{"n":1}', id: "1", retry: null },
+        { event: "message", data: "line 1\nline 2", id: null, retry: null },
+        { event: "message", data: "", id: null, retry: 3000 },
+      ],
+      pending: "data: partial",
+    });
+  });
+});

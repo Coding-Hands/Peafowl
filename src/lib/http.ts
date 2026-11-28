@@ -10,6 +10,7 @@ export function emptyRequest(): RequestDoc {
     description: "",
     method: "GET",
     url: "",
+    protocol: "http",
     headers: [],
     body: { type: "none" },
     examples: [],
@@ -73,6 +74,8 @@ export function changeBodyType(body: Body, type: BodyType): Body {
   switch (type) {
     case "none":
       return { type };
+    case "graphql":
+      return { type, query: body.type === "graphql" ? body.query : "", variables: body.type === "graphql" ? body.variables : "" };
     case "json":
     case "text":
     case "xml":
@@ -95,6 +98,8 @@ export function defaultContentType(body: Body): string | null {
       return body.text ? "text/plain; charset=utf-8" : null;
     case "xml":
       return body.text ? "application/xml" : null;
+    case "graphql":
+      return "application/json";
     case "formUrlEncoded":
       return "application/x-www-form-urlencoded";
     case "multipart":
@@ -121,11 +126,29 @@ export function withInheritedHeaders(doc: RequestDoc, inherited: InheritedHeader
   return extra.length ? { ...doc, headers: [...extra, ...doc.headers] } : doc;
 }
 
+/**
+ * A GraphQL body as the JSON body that is sent (`{ query, variables }`).
+ * Variables that aren't valid JSON are sent as text.
+ */
+export function graphqlAsJson(body: Body): Body {
+  if (body.type !== "graphql") return body;
+  let variables: unknown;
+  if (body.variables.trim()) {
+    try {
+      variables = JSON.parse(body.variables);
+    } catch {
+      variables = body.variables;
+    }
+  }
+  return { type: "json", text: JSON.stringify({ query: body.query, ...(variables !== undefined ? { variables } : {}) }) };
+}
+
 /** Distinct `{{variable}}` names used anywhere in a request. */
 export function variablesIn(doc: RequestDoc): string[] {
   const texts = [doc.url, ...doc.headers.filter(isEnabled).flatMap((h) => [h.key, h.value])];
   const b = doc.body;
   if ("text" in b) texts.push(b.text);
+  if (b.type === "graphql") texts.push(b.query, b.variables);
   if ("fields" in b) texts.push(...b.fields.filter(isEnabled).flatMap((f) => [f.key, f.value]));
   if (b.type === "binary" && b.file) texts.push(b.file);
   const names = new Set<string>();
@@ -322,4 +345,46 @@ export function remapPath(path: string, from: string, to: string): string {
 
 export function isUnder(path: string, ancestor: string): boolean {
   return path === ancestor || path.startsWith(`${ancestor}/`);
+}
+
+// --- Server-sent events -------------------------------------------------------------
+
+export interface SseEvent {
+  /** "message" when the stream doesn't name it. */
+  event: string;
+  data: string;
+  id: string | null;
+  retry: number | null;
+}
+
+/**
+ * Parses an event stream (the text/event-stream format). An incomplete last
+ * event (no blank line yet) is returned separately.
+ */
+export function parseSse(text: string): { events: SseEvent[]; pending: string } {
+  const events: SseEvent[] = [];
+  const normalized = text.replace(/\r\n?/g, "\n");
+  const blocks = normalized.split("\n\n");
+  const pending = blocks.pop() ?? "";
+  for (const block of blocks) {
+    let event = "message";
+    const data: string[] = [];
+    let id: string | null = null;
+    let retry: number | null = null;
+    let any = false;
+    for (const line of block.split("\n")) {
+      if (!line || line.startsWith(":")) continue;
+      const colon = line.indexOf(":");
+      const field = colon === -1 ? line : line.slice(0, colon);
+      let value = colon === -1 ? "" : line.slice(colon + 1);
+      if (value.startsWith(" ")) value = value.slice(1);
+      any = true;
+      if (field === "event") event = value || "message";
+      else if (field === "data") data.push(value);
+      else if (field === "id") id = value;
+      else if (field === "retry" && /^\d+$/.test(value)) retry = Number(value);
+    }
+    if (any && (data.length || id !== null || retry !== null)) events.push({ event, data: data.join("\n"), id, retry });
+  }
+  return { events, pending };
 }

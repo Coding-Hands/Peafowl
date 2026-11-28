@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Code2, FileUp, Loader2, Save, Send, Square, TriangleExclamationPoint, X } from "lucide-react";
+import { Code2, FileUp, Loader2, Plug, Save, Send, Square, TriangleExclamationPoint, Unplug, X } from "lucide-react";
 import {
   COMMON_METHODS,
   DEFAULT_TIMEOUT_MS,
@@ -38,6 +38,7 @@ export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Edit
   const params = splitUrl(draft.url).params;
   const enabledHeaders = draft.headers.filter((h) => h.enabled !== false && h.key).length;
   const settingsChanged = Object.keys(draft.settings).length > 0;
+  const ws = draft.protocol === "websocket";
   const inherited = editor.inspection?.inheritedHeaders.length ?? 0;
   const sections: { id: Section; label: string; badge?: string }[] = [
     { id: "params", label: "Params", badge: params.length ? String(params.length) : undefined },
@@ -58,15 +59,17 @@ export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Edit
             ? undefined
             : AUTH_LABELS[draft.auth.type],
     },
-    { id: "body", label: "Body", badge: draft.body.type === "none" ? undefined : BODY_LABELS[draft.body.type] },
+    ws
+      ? { id: "body", label: "Message" }
+      : { id: "body", label: "Body", badge: draft.body.type === "none" ? undefined : BODY_LABELS[draft.body.type] },
     { id: "vars", label: "Vars", badge: draft.variables.length ? String(draft.variables.length) : undefined },
-    {
-      id: "scripts",
+    ...(ws ? [] : [{
+      id: "scripts" as const,
       label: "Scripts",
       badge: [draft.scripts.preRequest, draft.scripts.postResponse].filter((c) => c.trim()).length
         ? String([draft.scripts.preRequest, draft.scripts.postResponse].filter((c) => c.trim()).length)
         : undefined,
-    },
+    }]),
     { id: "docs", label: "Docs", badge: draft.description.trim() ? "•" : undefined },
     { id: "settings", label: "Settings", badge: settingsChanged ? "•" : undefined },
   ];
@@ -121,9 +124,12 @@ export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Edit
             <AutoHeaders doc={draft} />
           </div>
         )}
-        {section === "body" && (
-          <BodyEditor body={draft.body} examples={draft.examples} onChange={(body) => set((d) => ({ ...d, body }))} />
-        )}
+        {section === "body" &&
+          (ws ? (
+            <MessageEditor tabKey={tabKey} editor={editor} onChange={(body) => set((d) => ({ ...d, body }))} />
+          ) : (
+            <BodyEditor body={draft.body} examples={draft.examples} onChange={(body) => set((d) => ({ ...d, body }))} />
+          ))}
         {section === "auth" && (
           <div className="p-3">
             <AuthEditor auth={draft.auth} onChange={(auth) => set((d) => ({ ...d, auth }))} owner="request" request={{ tabKey, editor }} />
@@ -159,6 +165,7 @@ const BODY_LABELS: Record<BodyType, string> = {
   json: "JSON",
   xml: "XML",
   text: "Text",
+  graphql: "GraphQL",
   formUrlEncoded: "Form",
   multipart: "Multipart",
   binary: "Binary",
@@ -171,6 +178,9 @@ function RequestBar({ tabKey, editor }: { tabKey: string; editor: Editor }) {
   const saveActive = useApp((s) => s.saveActive);
   const setSnippetOpen = useApp((s) => s.setSnippetOpen);
   const applyImported = useEditors((s) => s.applyImported);
+  const disconnect = useEditors((s) => s.disconnect);
+  const ws = protocolOf(editor) === "websocket";
+  const wsStatus = editor.ws?.status ?? "closed";
   const showError = useApp((s) => s.showError);
   const { draft } = editor;
   const sending = editor.inflight !== null;
@@ -178,7 +188,24 @@ function RequestBar({ tabKey, editor }: { tabKey: string; editor: Editor }) {
 
   return (
     <div className="flex shrink-0 items-center gap-2 border-b border-line bg-surface px-3 py-2">
-      <input
+      <select
+        aria-label="Protocol"
+        value={draft.protocol}
+        onChange={(e) => {
+          const protocol = e.target.value as RequestDoc["protocol"];
+          update(tabKey, (d) => ({
+            ...d,
+            protocol,
+            // Messages are text or JSON.
+            body: protocol === "websocket" && !(d.body.type === "json" || d.body.type === "text") ? { type: "text", text: "" } : d.body,
+          }));
+        }}
+        className="h-8 rounded-md border border-line bg-app px-1.5 text-xs outline-none focus:border-accent"
+      >
+        <option value="http">HTTP</option>
+        <option value="websocket">WebSocket</option>
+      </select>
+      {!ws && <input
         list="http-methods"
         value={draft.method}
         aria-label="HTTP method"
@@ -188,7 +215,7 @@ function RequestBar({ tabKey, editor }: { tabKey: string; editor: Editor }) {
           "h-8 w-24 rounded-md border border-line bg-app px-2 font-mono text-xs font-semibold outline-none focus:border-accent",
           methodClass(draft.method),
         )}
-      />
+      />}
       <datalist id="http-methods">
         {COMMON_METHODS.map((m) => (
           <option key={m} value={m} />
@@ -197,7 +224,7 @@ function RequestBar({ tabKey, editor }: { tabKey: string; editor: Editor }) {
       <input
         value={draft.url}
         aria-label="URL"
-        placeholder="https://api.example.com/resource"
+        placeholder={ws ? "wss://example.com/socket" : "https://api.example.com/resource"}
         spellCheck={false}
         onChange={(e) => update(tabKey, (d) => ({ ...d, url: e.target.value }))}
         onPaste={(e) => {
@@ -220,10 +247,22 @@ function RequestBar({ tabKey, editor }: { tabKey: string; editor: Editor }) {
         }}
         className="h-8 min-w-0 flex-1 rounded-md border border-line bg-app px-2.5 font-mono text-[12.5px] outline-none focus:border-accent"
       />
-      {sending ? (
-        <Button onClick={() => cancel(tabKey)} title="Cancel request">
+      {ws ? (
+        wsStatus === "closed" ? (
+          <Button variant="primary" onClick={() => send(tabKey)} title={`Connect (${shortcutLabel("Mod+Enter")})`}>
+            <Plug className="size-3.5" />
+            Connect
+          </Button>
+        ) : (
+          <Button onClick={() => disconnect(tabKey)} disabled={wsStatus === "connecting"} title="Close the connection">
+            {wsStatus === "connecting" ? <Loader2 className="size-3.5 animate-spin" /> : <Unplug className="size-3.5" />}
+            {wsStatus === "connecting" ? "Connecting…" : "Disconnect"}
+          </Button>
+        )
+      ) : sending ? (
+        <Button onClick={() => cancel(tabKey)} title={editor.stream ? "Stop the event stream" : "Cancel request"}>
           <Square className="size-3.5" />
-          Cancel
+          {editor.stream ? "Stop" : "Cancel"}
         </Button>
       ) : (
         <Button variant="primary" onClick={() => send(tabKey)} title={`Send (${shortcutLabel("Mod+Enter")})`}>
@@ -241,11 +280,17 @@ function RequestBar({ tabKey, editor }: { tabKey: string; editor: Editor }) {
           {dirty ? "Save" : "Saved"}
         </Button>
       )}
-      <IconButton label="Generate code" onClick={() => setSnippetOpen(true)} className="size-8">
-        <Code2 className="size-4" />
-      </IconButton>
+      {!ws && (
+        <IconButton label="Generate code" onClick={() => setSnippetOpen(true)} className="size-8">
+          <Code2 className="size-4" />
+        </IconButton>
+      )}
     </div>
   );
+}
+
+function protocolOf(editor: Editor) {
+  return editor.draft.protocol ?? "http";
 }
 
 /** Names used in the request that no scope defines. */
@@ -477,6 +522,7 @@ function BodyEditor({
         {(body.type === "json" || body.type === "xml" || body.type === "text") && (
           <TextBody body={body} onChange={onChange} />
         )}
+        {body.type === "graphql" && <GraphqlBody body={body} onChange={onChange} />}
         {body.type === "formUrlEncoded" && (
           <div className="px-3">
             <KeyValueTable label="Form fields" rows={body.fields} onChange={(fields) => onChange({ ...body, fields })} />
@@ -545,6 +591,86 @@ function ExamplePicker({ examples, onLoad }: { examples: RequestExample[]; onLoa
       >
         Use as body
       </button>
+    </div>
+  );
+}
+
+/** GraphQL query and variables, sent as JSON { query, variables }. */
+function GraphqlBody({ body, onChange }: { body: Extract<Body, { type: "graphql" }>; onChange: (body: Body) => void }) {
+  let varsStatus: { ok: boolean; message: string } | null = null;
+  if (body.variables.trim()) {
+    try {
+      JSON.parse(body.variables.replace(/\{\{\s*[^}]+?\s*\}\}/g, "0"));
+      varsStatus = { ok: true, message: "Valid JSON" };
+    } catch (e) {
+      varsStatus = { ok: false, message: e instanceof Error ? e.message : "Invalid JSON" };
+    }
+  }
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-1">
+      <p className="shrink-0 px-3 text-xs text-muted">Sent as a JSON POST body: {"{ \"query\": …, \"variables\": … }"}.</p>
+      <div className="flex min-h-0 flex-[3] flex-col border-t border-line">
+        <span className="shrink-0 px-3 pt-1 text-xs font-medium text-muted">Query</span>
+        <div className="min-h-0 flex-1">
+          <CodeEditor
+            ariaLabel="GraphQL query"
+            value={body.query}
+            placeholder={"query GetUser($id: ID!) {\n  user(id: $id) { name }\n}"}
+            onChange={(query) => onChange({ ...body, query })}
+          />
+        </div>
+      </div>
+      <div className="flex min-h-0 flex-[2] flex-col border-t border-line">
+        <span className="flex shrink-0 items-center gap-2 px-3 pt-1 text-xs">
+          <span className="font-medium text-muted">Variables (JSON)</span>
+          {varsStatus && <span className={varsStatus.ok ? "text-ok" : "text-danger"}>{varsStatus.message}</span>}
+        </span>
+        <div className="min-h-0 flex-1">
+          <CodeEditor
+            ariaLabel="GraphQL variables"
+            language="json"
+            value={body.variables}
+            placeholder={'{ "id": "{{userId}}" }'}
+            onChange={(variables) => onChange({ ...body, variables })}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The message a WebSocket request sends (text or JSON). */
+function MessageEditor({ tabKey, editor, onChange }: { tabKey: string; editor: Editor; onChange: (body: Body) => void }) {
+  const send = useEditors((s) => s.sendMessage);
+  const body = editor.draft.body;
+  const text = "text" in body ? body.text : "";
+  const type = body.type === "json" ? "json" : "text";
+  const open = editor.ws?.status === "open";
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 items-center gap-2 px-3 pt-2.5 pb-2">
+        <div role="radiogroup" aria-label="Message type" className="flex gap-1">
+          {(["text", "json"] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="radio"
+              aria-checked={type === t}
+              onClick={() => onChange({ type: t, text })}
+              className={cn("rounded-md border px-2 py-0.5 text-xs", type === t ? "border-accent bg-accent/10 text-fg" : "border-line text-muted hover:bg-hover")}
+            >
+              {t === "json" ? "JSON" : "Text"}
+            </button>
+          ))}
+        </div>
+        <span className="text-xs text-muted">{"{{variables}}"} are substituted when sent. Saved with the request.</span>
+        <Button className="ml-auto h-7 text-xs" variant="primary" disabled={!open} onClick={() => void send(tabKey)} title={`Send message (${shortcutLabel("Mod+Enter")})`}>
+          <Send className="size-3.5" /> Send message
+        </Button>
+      </div>
+      <div className="min-h-0 flex-1 border-t border-line">
+        <CodeEditor ariaLabel="WebSocket message" language={type} value={text} onChange={(t) => onChange({ type, text: t })} placeholder='{"type": "subscribe", "channel": "orders"}' />
+      </div>
     </div>
   );
 }

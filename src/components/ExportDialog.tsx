@@ -3,13 +3,14 @@ import { Loader2 } from "lucide-react";
 import { exportBruno } from "../interop/bruno";
 import { safeName } from "../interop/plan";
 import { exportPostman } from "../interop/postman";
+import { exportInWorker } from "../openapi/client";
 import { ipc, toAppError } from "../lib/ipc";
 import type { AppError } from "../lib/types";
 import { cn } from "../lib/utils";
 import { nodeForPath, useApp } from "../store/app";
 import { Button, Modal } from "./ui";
 
-type Format = "postman" | "bruno";
+type Format = "postman" | "bruno" | "openapi-yaml" | "openapi-json";
 
 /** Exports a collection or folder as a Postman collection or a Bruno folder. */
 export function ExportDialog() {
@@ -36,10 +37,17 @@ export function ExportDialog() {
     setBusy(true);
     setError(null);
     try {
-      const data = await ipc.interop.exportData(workspacePath, target, withEnvs);
+      // OpenAPI uses the environments' base URLs as servers.
+      const data = await ipc.interop.exportData(workspacePath, target, withEnvs || format.startsWith("openapi"));
       let saved: string | null;
       let notes: string[];
-      if (format === "postman") {
+      if (format.startsWith("openapi")) {
+        const out = await exportInWorker({ data, format: format === "openapi-json" ? "json" : "yaml" });
+        if (out.status !== "ok") throw { kind: "invalidInput", message: out.message } satisfies AppError;
+        notes = [...out.errors.map((e) => `Validation: ${e}`), ...out.notes];
+        const json = format === "openapi-json";
+        saved = await ipc.saveTextFile("Export OpenAPI document", out.fileName, json ? "OpenAPI (JSON)" : "OpenAPI (YAML)", json ? "json" : "yaml", out.text);
+      } else if (format === "postman") {
         const out = exportPostman(data);
         notes = out.notes;
         saved =
@@ -91,6 +99,8 @@ export function ExportDialog() {
                 [
                   ["postman", "Postman Collection v2.1", "A .postman_collection.json file (plus environment files if included)."],
                   ["bruno", "Bruno collection", "A folder with bruno.json and a .bru file per request."],
+                  ["openapi-yaml", "OpenAPI 3.1 (YAML)", "Paths, parameters, bodies, auth and examples. Validated after export."],
+                  ["openapi-json", "OpenAPI 3.1 (JSON)", "The same document as JSON."],
                 ] as [Format, string, string][]
               ).map(([id, label, hint]) => (
                 <button
@@ -107,7 +117,7 @@ export function ExportDialog() {
                 </button>
               ))}
             </div>
-            {hasEnvironments && (
+            {hasEnvironments && !format.startsWith("openapi") && (
               <label className="flex items-center gap-2">
                 <input type="checkbox" checked={withEnvs} onChange={(e) => setWithEnvs(e.target.checked)} className="accent-[var(--accent)]" />
                 Include the workspace's environments (secret values are never exported)

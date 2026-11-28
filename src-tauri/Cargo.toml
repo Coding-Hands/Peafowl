@@ -23,6 +23,9 @@ tauri-plugin-window-state = "2"
 thiserror = "2"
 uuid = { version = "1.29", features = ["v7", "serde"] }
 reqwest = { version = "0.13", features = ["multipart", "stream", "gzip", "brotli", "deflate", "zstd"] }
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
 futures-util = "0.3"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "sync", "time"] }
 keyring = "4"
@@ -31,6 +34,8 @@ sha2 = "0.10"
 base64 = "0.22"
 getrandom = "0.3"
 tauri-plugin-opener = "2"
+tauri-plugin-updater = "2"
+time = { version = "0.3", features = ["formatting"] }
 regex = "1"
 rquickjs = "0.15"
 csv = "1"

@@ -60,7 +60,7 @@ beforeEach(() => {
   useEditors.getState().reset();
   useApp.setState({
     workspace,
-    settings: { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], trustedWorkspaces: ["/ws"] },
+    settings: { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], trustedWorkspaces: ["/ws"], skipUpdateChecks: true },
     interopImport: null,
     exportTarget: null,
     tabs: [],
@@ -90,7 +90,7 @@ describe("InteropImportDialog", () => {
   });
 
   it("keeps scripts when the workspace isn't trusted, and imports environments", async () => {
-    useApp.setState((s) => ({ settings: { ...s.settings!, trustedWorkspaces: [] } }));
+    useApp.setState((s) => ({ settings: { ...s.settings!, trustedWorkspaces: [], skipUpdateChecks: true } }));
     interopMock.openFile.mockResolvedValue({ fileName: "c.json", path: "/tmp/c.json", text: JSON.stringify(postman) });
     act(() => useApp.setState({ interopImport: "postman" }));
     const { unmount } = render(<InteropImportDialog />);

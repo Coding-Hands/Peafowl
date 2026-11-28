@@ -27,6 +27,7 @@ pub const REQUEST_KEYS: &[&str] = &[
     "name",
     "order",
     "description",
+    "protocol",
     "method",
     "url",
     "headers",
@@ -85,6 +86,14 @@ pub enum Body {
     Xml {
         text: String,
     },
+    /// Sent as JSON `{ "query", "variables" }`.
+    Graphql {
+        #[serde(default)]
+        query: String,
+        /// JSON text; empty for none.
+        #[serde(default)]
+        variables: String,
+    },
     FormUrlEncoded {
         fields: Vec<KeyValue>,
     },
@@ -114,6 +123,15 @@ impl RequestSettings {
     }
 }
 
+/// What a request opens: an HTTP request, or a WebSocket connection.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Protocol {
+    #[default]
+    Http,
+    Websocket,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestDoc {
@@ -121,6 +139,8 @@ pub struct RequestDoc {
     pub id: Option<String>,
     pub name: String,
     pub description: String,
+    #[serde(default)]
+    pub protocol: Protocol,
     pub method: String,
     pub url: String,
     pub headers: Vec<KeyValue>,
@@ -235,6 +255,18 @@ fn body_from_disk(value: Option<&Value>) -> AppResult<Body> {
         "xml" => Body::Xml {
             text: text(content),
         },
+        "graphql" => Body::Graphql {
+            query: obj
+                .get("query")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            variables: match obj.get("variables") {
+                None | Some(Value::Null) => String::new(),
+                Some(Value::String(s)) => s.clone(),
+                Some(v) => serde_json::to_string_pretty(v).unwrap_or_default(),
+            },
+        },
         "formUrlEncoded" => Body::FormUrlEncoded {
             fields: serde_json::from_value(list(content)?).map_err(parse_err)?,
         },
@@ -309,6 +341,16 @@ pub fn body_to_disk(body: &Body) -> AppResult<Option<Value>> {
         Body::Json { text } => make("json", "content", json_body_content(text)),
         Body::Text { text } => make("text", "content", Value::String(text.clone())),
         Body::Xml { text } => make("xml", "content", Value::String(text.clone())),
+        Body::Graphql { query, variables } => {
+            let mut m = Map::new();
+            m.insert("type".into(), Value::String("graphql".into()));
+            m.insert("query".into(), Value::String(query.clone()));
+            let vars = json_body_content(variables);
+            if !vars.is_null() {
+                m.insert("variables".into(), vars);
+            }
+            Some(Value::Object(m))
+        }
         Body::FormUrlEncoded { fields } => make("formUrlEncoded", "content", to_json(fields)?),
         Body::Multipart { fields } => make("multipart", "content", to_json(fields)?),
         Body::Binary { file } => make(
@@ -401,6 +443,15 @@ pub fn read(workspace: &Path, rel: &str) -> AppResult<RequestDoc> {
             .filter(|n| !n.trim().is_empty())
             .unwrap_or(stem),
         description: str_field(&map, "description").unwrap_or_default(),
+        protocol: match str_field(&map, "protocol").as_deref() {
+            None | Some("http") => Protocol::Http,
+            Some("websocket") => Protocol::Websocket,
+            Some(other) => {
+                return Err(AppError::InvalidInput(format!(
+                    "Protocol \"{other}\" is not supported by this version, so the request can't be edited here."
+                )));
+            }
+        },
         method: str_field(&map, "method")
             .map(|m| m.to_ascii_uppercase())
             .unwrap_or_else(|| "GET".into()),
@@ -445,6 +496,11 @@ pub fn save(workspace: &Path, rel: &str, doc: &RequestDoc) -> AppResult<RequestD
     );
     owned.insert("url".into(), Value::String(doc.url.clone()));
     let mut remove: Vec<&str> = vec![];
+    if doc.protocol == Protocol::Websocket {
+        owned.insert("protocol".into(), Value::String("websocket".into()));
+    } else {
+        remove.push("protocol");
+    }
     set_or_remove(
         &mut owned,
         &mut remove,
@@ -661,6 +717,14 @@ mod tests {
         let (dir, rel) = setup(r#"{ "id": "r", "name": "x", "method": "POST", "url": "" }"#);
         let bodies = [
             Body::None,
+            Body::Graphql {
+                query: "{ me { id } }".into(),
+                variables: "{\n  \"a\": 1\n}".into(),
+            },
+            Body::Graphql {
+                query: "{ me }".into(),
+                variables: String::new(),
+            },
             Body::Text { text: "hi".into() },
             Body::Xml {
                 text: "<a/>".into(),
@@ -727,7 +791,7 @@ mod tests {
             read(dir.path(), &rel),
             Err(AppError::UnsupportedFormatVersion { .. })
         ));
-        let (dir, rel) = setup(r#"{ "name": "x", "body": { "type": "graphql" } }"#);
+        let (dir, rel) = setup(r#"{ "name": "x", "body": { "type": "sparql" } }"#);
         assert!(matches!(
             read(dir.path(), &rel),
             Err(AppError::InvalidInput(_))
@@ -769,6 +833,32 @@ mod tests {
             serde_json::json!({ "x-future": 1 }),
             "unknown keys kept"
         );
+    }
+
+    #[test]
+    fn websocket_protocol_round_trips() {
+        let (dir, rel) = setup(r#"{ "id": "r", "name": "x", "method": "GET", "url": "wss://x" }"#);
+        let mut doc = read(dir.path(), &rel).unwrap();
+        assert_eq!(doc.protocol, Protocol::Http);
+        doc.protocol = Protocol::Websocket;
+        save(dir.path(), &rel, &doc).unwrap();
+        let raw: Value =
+            serde_json::from_str(&fs::read_to_string(dir.path().join(&rel)).unwrap()).unwrap();
+        assert_eq!(raw["protocol"], "websocket");
+        assert_eq!(
+            read(dir.path(), &rel).unwrap().protocol,
+            Protocol::Websocket
+        );
+        fs::write(dir.path().join("api-client.json"), "{}").unwrap();
+        let w = crate::workspace::load(dir.path()).unwrap();
+        assert_eq!(w.collections[0].children[0].method.as_deref(), Some("WS"));
+        doc.protocol = Protocol::Http;
+        save(dir.path(), &rel, &doc).unwrap();
+        let raw: Value =
+            serde_json::from_str(&fs::read_to_string(dir.path().join(&rel)).unwrap()).unwrap();
+        assert!(raw.get("protocol").is_none());
+        let (dir, rel) = setup(r#"{ "name": "x", "protocol": "grpc" }"#);
+        assert!(read(dir.path(), &rel).is_err());
     }
 
     #[test]

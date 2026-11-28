@@ -56,7 +56,7 @@ beforeEach(() => {
   useGit.getState().reset();
   useApp.setState({
     workspace: { id: "w", name: "W", description: null, path: "/repo/ws", collections: [], environments: [], warnings: [] },
-    settings: { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], trustedWorkspaces: [] },
+    settings: { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], trustedWorkspaces: [], skipUpdateChecks: true },
   });
   gitMock.log.mockResolvedValue([]);
   gitMock.diff.mockResolvedValue("");

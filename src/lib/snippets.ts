@@ -2,7 +2,7 @@
 // snippet matches what the user sees in the editor.
 
 import { snippetAuth, type SnippetAuth } from "./auth";
-import { DEFAULT_TIMEOUT_MS, defaultContentType, formatJson, hasHeader, isEnabled } from "./http";
+import { DEFAULT_TIMEOUT_MS, defaultContentType, formatJson, hasHeader, isEnabled, graphqlAsJson } from "./http";
 import type { Auth, KeyValue, RequestDoc } from "./types";
 
 export type SnippetLanguage = "curl" | "fetch" | "python";
@@ -17,7 +17,9 @@ export const SNIPPET_LANGUAGES: { id: SnippetLanguage; label: string }[] = [
  * `auth` is the request's effective auth (its own, or inherited from a folder
  * or collection), if known.
  */
-export function generateSnippet(doc: RequestDoc, language: SnippetLanguage, auth?: Auth | null): string {
+export function generateSnippet(request: RequestDoc, language: SnippetLanguage, auth?: Auth | null): string {
+  // GraphQL is sent as a JSON body.
+  const doc = request.body.type === "graphql" ? { ...request, body: graphqlAsJson(request.body) } : request;
   switch (language) {
     case "curl":
       return toCurl(doc, auth);
@@ -60,7 +62,8 @@ export function shellQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-export function toCurl(request: RequestDoc, auth?: Auth | null): string {
+export function toCurl(input: RequestDoc, auth?: Auth | null): string {
+  const request = input.body.type === "graphql" ? { ...input, body: graphqlAsJson(input.body) } : input;
   const { doc, sa } = withAuth(request, auth);
   const method = doc.method.toUpperCase();
   const parts: string[] = [`curl --request ${method} ${shellQuote(doc.url)}`];

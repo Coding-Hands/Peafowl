@@ -164,15 +164,8 @@ function importBody(body: unknown, headers: KeyValue[], notes: Notes): Body {
     case "file":
       return { type: "binary", file: isObj(body.file) && str(body.file.src) ? str(body.file.src) : null };
     case "graphql": {
-      notes.add("GraphQL bodies were imported as JSON ({ query, variables })");
       const g = isObj(body.graphql) ? body.graphql : {};
-      let variables: unknown = undefined;
-      try {
-        variables = str(g.variables).trim() ? JSON.parse(str(g.variables)) : undefined;
-      } catch {
-        variables = str(g.variables);
-      }
-      return { type: "json", text: JSON.stringify({ query: str(g.query), ...(variables !== undefined ? { variables } : {}) }, null, 2) };
+      return { type: "graphql", query: str(g.query), variables: str(g.variables) };
     }
     default:
       return { type: "none" };
@@ -398,6 +391,8 @@ function exportBody(body: Body): Obj | undefined {
       };
     case "binary":
       return { mode: "file", file: { src: body.file ?? "" } };
+    case "graphql":
+      return { mode: "graphql", graphql: { query: body.query, variables: body.variables } };
   }
 }
 

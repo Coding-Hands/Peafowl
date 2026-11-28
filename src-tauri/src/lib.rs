@@ -1,6 +1,7 @@
 mod auth;
 mod containers;
 mod context;
+mod crash;
 mod env;
 mod error;
 mod exec;
@@ -21,8 +22,10 @@ mod secret_scan;
 mod secrets;
 mod sending;
 mod settings;
+mod updates;
 mod vars;
 mod workspace;
+mod ws;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -449,6 +452,7 @@ async fn resolve_request(
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn send_request(
+    app: AppHandle,
     engine: State<'_, HttpEngine>,
     secrets: State<'_, Secrets>,
     oauth: State<'_, OAuthManager>,
@@ -456,9 +460,17 @@ async fn send_request(
     settings: State<'_, SettingsStore>,
     workspace_path: String,
     context: RequestContext,
-    request: SendRequest,
+    mut request: SendRequest,
 ) -> AppResult<SendOutcome> {
     let dir = workspace_dir(&workspace_path)?;
+    // Event-stream responses are shown as they arrive.
+    let request_id = request.request_id.clone();
+    request.stream = Some(http::StreamSink(Arc::new(move |text: String| {
+        let _ = app.emit(
+            "http-stream",
+            serde_json::json!({ "requestId": request_id, "text": text }),
+        );
+    })));
     let x = Exec {
         workspace: dir,
         trusted: settings.is_trusted(&workspace_path),
@@ -469,6 +481,75 @@ async fn send_request(
         iteration: 1,
     };
     Ok(exec::execute(&engine, secrets.inner(), &oauth, &runtime, x).await)
+}
+
+// --- WebSocket ---------------------------------------------------------------------
+
+/// Opens a WebSocket connection for a request (URL, headers and auth resolved
+/// like HTTP). Events arrive as `ws-event`.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn ws_connect(
+    app: AppHandle,
+    secrets: State<'_, Secrets>,
+    oauth: State<'_, OAuthManager>,
+    runtime: State<'_, RuntimeVars>,
+    sockets: State<'_, ws::WsManager>,
+    workspace_path: String,
+    context: RequestContext,
+    request: SendRequest,
+) -> AppResult<ws::WsOpened> {
+    let dir = workspace_dir(&workspace_path)?;
+    let x = Exec {
+        workspace: dir.clone(),
+        workspace_key: workspace_path,
+        context: context.clone(),
+        request: request.clone(),
+        trusted: false,
+        data: Default::default(),
+        iteration: 1,
+    };
+    let res = exec::resolve_full(secrets.inner(), &runtime, &x).await?;
+    let headers = context::merge_headers(&res.inherited_headers, &request.headers);
+    let auth = sending::auth_output(
+        &dir,
+        context.environment_path.as_deref(),
+        secrets.inner(),
+        &oauth,
+        &res,
+    )
+    .await?;
+    let target = ws::target(
+        &request.url,
+        &headers,
+        &auth.headers,
+        &auth.query,
+        &request.settings,
+        res.scopes,
+    )?;
+    let handle = app.clone();
+    sockets
+        .connect(target, move |event| {
+            if event.kind == "closed" {
+                handle.state::<ws::WsManager>().forget(&event.connection_id);
+            }
+            let _ = handle.emit("ws-event", event);
+        })
+        .await
+}
+
+#[tauri::command]
+fn ws_send(
+    sockets: State<'_, ws::WsManager>,
+    connection_id: String,
+    text: String,
+) -> AppResult<()> {
+    sockets.send(&connection_id, &text)
+}
+
+#[tauri::command]
+fn ws_close(sockets: State<'_, ws::WsManager>, connection_id: String) -> bool {
+    sockets.close(&connection_id)
 }
 
 /// Clears the runtime variables scripts have set in a workspace.
@@ -854,6 +935,32 @@ async fn import_open_bruno_folder(app: AppHandle) -> AppResult<Option<interop::O
     blocking(move || interop::read_bruno_folder(&path).map(Some)).await
 }
 
+/// A collection's OpenAPI source, saved spec copy and generated requests.
+#[tauri::command]
+async fn openapi_sync_info(
+    workspace_path: String,
+    collection_path: String,
+) -> AppResult<openapi::SyncInfo> {
+    in_workspace(workspace_path, move |w| {
+        openapi::sync_info(w, &collection_path)
+    })
+    .await
+}
+
+/// Applies a reviewed spec update to a collection.
+#[tauri::command]
+async fn openapi_sync_apply(
+    workspace_path: String,
+    collection_path: String,
+    apply: openapi::SyncApply,
+) -> AppResult<Workspace> {
+    in_workspace(workspace_path, move |w| {
+        openapi::sync_apply(w, &collection_path, &apply)?;
+        workspace::load(w)
+    })
+    .await
+}
+
 /// A collection or folder (and optionally the environments) for export.
 /// Secret values are never included.
 #[tauri::command]
@@ -899,6 +1006,46 @@ async fn export_folder(
     .await
 }
 
+// --- Updates and crash reports ---------------------------------------------------------
+
+#[tauri::command]
+async fn check_for_update(app: AppHandle) -> AppResult<updates::UpdateCheck> {
+    updates::check(&app).await
+}
+
+/// Downloads and installs the update, then restarts. Progress arrives as
+/// `update-progress` events.
+#[tauri::command]
+async fn install_update(app: AppHandle) -> AppResult<()> {
+    updates::install(&app).await
+}
+
+fn crash_dir(app: &AppHandle) -> AppResult<PathBuf> {
+    Ok(app
+        .path()
+        .app_log_dir()
+        .map_err(|e| AppError::InvalidInput(e.to_string()))?
+        .join(crash::DIR))
+}
+
+#[tauri::command]
+fn crash_reports_info(app: AppHandle) -> AppResult<crash::CrashInfo> {
+    let dir = crash_dir(&app)?;
+    Ok(crash::CrashInfo {
+        count: crash::list(&dir).len(),
+        dir: dir.display().to_string(),
+    })
+}
+
+/// Opens the crash reports folder in the system file manager.
+#[tauri::command]
+fn open_crash_reports(app: AppHandle) -> AppResult<()> {
+    let dir = crash_dir(&app)?;
+    std::fs::create_dir_all(&dir)?;
+    tauri_plugin_opener::open_path(&dir, None::<&str>)
+        .map_err(|e| AppError::InvalidInput(format!("Could not open the folder: {e}")))
+}
+
 /// When Git launches this executable as its askpass helper, answers the
 /// credential prompt and returns the process exit code.
 pub fn askpass_main() -> Option<i32> {
@@ -911,6 +1058,14 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            if let Ok(dir) = app.path().app_log_dir() {
+                crash::install_hook(dir.join(crash::DIR), app.package_info().version.to_string());
+            }
+            // Only builds with an updater key and endpoint update themselves.
+            if updates::configured(app.handle()) {
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             let config_dir = app.path().app_config_dir()?;
             app.manage(SettingsStore::load(config_dir.join(SETTINGS_FILE)));
             app.manage(HttpEngine::new());
@@ -920,6 +1075,7 @@ pub fn run() {
             app.manage(openapi::SpecSessions::default());
             app.manage(RuntimeVars::default());
             app.manage(runner::RunnerManager::default());
+            app.manage(ws::WsManager::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -951,6 +1107,9 @@ pub fn run() {
             inspect_request,
             send_request,
             clear_runtime_variables,
+            ws_connect,
+            ws_send,
+            ws_close,
             runner_open_data_file,
             run_collection,
             cancel_run,
@@ -967,6 +1126,8 @@ pub fn run() {
             import_open_file,
             import_open_bruno_folder,
             export_data,
+            openapi_sync_info,
+            openapi_sync_apply,
             export_folder,
             git_commands::git_overview,
             git_commands::git_init,
@@ -989,6 +1150,10 @@ pub fn run() {
             git_commands::git_remove_token,
             cancel_request,
             save_response_body,
+            check_for_update,
+            install_update,
+            crash_reports_info,
+            open_crash_reports,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -355,17 +355,8 @@ function importBody(mode: string, blocks: BruBlock[], notes: Notes): Body {
           return { key: p.key, value: p.value.replace(/\s*@contentType\(.*\)$/, ""), ...off };
         }),
       };
-    case "graphql": {
-      notes.add("GraphQL bodies were imported as JSON ({ query, variables })");
-      let variables: unknown;
-      const raw = text(blocks, "body:graphql:vars");
-      try {
-        variables = raw.trim() ? JSON.parse(raw) : undefined;
-      } catch {
-        variables = raw;
-      }
-      return { type: "json", text: JSON.stringify({ query: text(blocks, "body:graphql"), ...(variables !== undefined ? { variables } : {}) }, null, 2) };
-    }
+    case "graphql":
+      return { type: "graphql", query: text(blocks, "body:graphql"), variables: text(blocks, "body:graphql:vars") };
     case "file": {
       const f = dict(blocks, "body:file").find((p) => p.enabled) ?? dict(blocks, "body:file")[0];
       const m = f ? /@file\((.*?)\)/.exec(f.value) : null;
@@ -383,9 +374,7 @@ function importRequestFile(path: string, source: string, notes: Notes): { reques
   const type = get(meta, "type") || "http";
   const name = get(meta, "name") || path.split("/").pop()!.replace(/\.bru$/, "");
   const seq = Number(get(meta, "seq")) || Number.MAX_SAFE_INTEGER;
-  if (type !== "http") {
-    notes.add(`${type === "graphql" ? "GraphQL" : type} requests are imported as plain HTTP requests`);
-  }
+  if (type !== "http" && type !== "graphql") notes.add(`${type} requests are imported as plain HTTP requests`);
   const methodBlock = blocks.find((b) => METHODS.includes(b.name));
   if (!methodBlock || methodBlock.kind !== "dict") {
     notes.add(`${path}: no request found; skipped`);
@@ -602,6 +591,14 @@ function bodyBlocks(body: Body): { mode: string; blocks: BruBlock[] } {
       };
     case "binary":
       return { mode: "file", blocks: [{ name: "body:file", kind: "dict", pairs: body.file ? [{ key: "file", value: `@file(${body.file})`, enabled: true }] : [] }] };
+    case "graphql":
+      return {
+        mode: "graphql",
+        blocks: [
+          { name: "body:graphql", kind: "text", text: body.query },
+          { name: "body:graphql:vars", kind: "text", text: body.variables },
+        ],
+      };
   }
 }
 
@@ -639,7 +636,7 @@ function requestBru(doc: RequestDoc, seq: number, notes: Notes): string {
   }
   if (doc.examples.length) notes.add("Body examples aren't exported");
   const blocks: BruBlock[] = [
-    { name: "meta", kind: "dict", pairs: pairsOf([{ key: "name", value: doc.name }, { key: "type", value: "http" }, { key: "seq", value: String(seq) }]) },
+    { name: "meta", kind: "dict", pairs: pairsOf([{ key: "name", value: doc.name }, { key: "type", value: doc.body.type === "graphql" ? "graphql" : "http" }, { key: "seq", value: String(seq) }]) },
     {
       name: METHODS.includes(method) ? method : "get",
       kind: "dict",

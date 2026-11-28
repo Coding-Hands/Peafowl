@@ -176,9 +176,11 @@ export interface ExportFolder {
   auth: Auth;
   variables: Variable[];
   items: ExportItem[];
+  /** OpenAPI source metadata (collections imported from a spec). */
+  openapi?: unknown;
 }
 
-export type ExportItem = ({ kind: "folder" } & ExportFolder) | { kind: "request"; path: string; doc: RequestDoc };
+export type ExportItem = ({ kind: "folder" } & ExportFolder) | { kind: "request"; path: string; doc: RequestDoc; openapi?: unknown };
 
 export interface ExportEnvironment {
   name: string;
@@ -190,6 +192,8 @@ export interface ExportData {
   root: ExportFolder;
   environments: ExportEnvironment[];
   problems: string[];
+  /** The saved copy of the spec the collection was imported from. */
+  specCopy?: string | null;
 }
 
 export interface TextFile {

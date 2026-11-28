@@ -105,7 +105,7 @@ describe("Postman import", () => {
     expect(upload.body).toEqual({ type: "multipart", fields: [{ key: "file", value: "/tmp/a.png", type: "file" }, { key: "note", value: "hi", enabled: false }] });
     expect(upload.auth).toEqual({ type: "none" });
     expect(login.body).toEqual({ type: "formUrlEncoded", fields: [{ key: "u", value: "a" }] });
-    expect(JSON.parse((gql.body as { text: string }).text)).toEqual({ query: "{ me { id } }", variables: { a: 1 } });
+    expect(gql.body).toEqual({ type: "graphql", query: "{ me { id } }", variables: '{"a":1}' });
     expect(key.auth).toEqual({ type: "apiKey", key: "X-Key", value: "{{k}}", in: "query" });
   });
 
@@ -114,7 +114,6 @@ describe("Postman import", () => {
     expect(all).toMatch(/Disabled query parameters/);
     expect(all).toMatch(/digest authentication isn't supported/);
     expect(all).toMatch(/\{\{\$guid\}\}/);
-    expect(all).toMatch(/GraphQL bodies/);
     expect(all).toMatch(/Collection-level scripts/);
     expect(all).toMatch(/Saved example responses/);
     expect(all).toMatch(/Upload: script uses pm.sendRequest/);

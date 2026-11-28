@@ -198,6 +198,16 @@ export function CommandPalette() {
                   Export collection: {c.name}
                 </Item>
               ))}
+              {workspace.collections.map((c) => (
+                <Item
+                  key={`sync ${c.path}`}
+                  value={`check openapi spec changes sync ${c.name}`}
+                  icon={<RefreshCw className="size-4" />}
+                  onSelect={run(() => actions.setSpecSync(c.path))}
+                >
+                  Check OpenAPI spec for changes: {c.name}
+                </Item>
+              ))}
               <Item icon={<Settings2 className="size-4" />} onSelect={run(() => actions.openDoc("workspace", null))}>
                 Workspace settings and variables
               </Item>

@@ -66,6 +66,7 @@ function nodeMenu(node: TreeNode): MenuEntry[] {
             { separator: true as const },
             { label: node.kind === "folder" ? "Run folder…" : "Run collection…", onSelect: () => a.openRunner(node.path) },
             { label: "Export…", onSelect: () => a.setExportTarget(node.path) },
+            ...(node.kind === "collection" ? [{ label: "Check OpenAPI spec for changes…", onSelect: () => a.setSpecSync(node.path) }] : []),
             { label: "Settings…", onSelect: () => a.openDoc("container", node.path) },
           ]),
       { label: "Rename…", shortcut: "F2", onSelect: () => a.renameItem(node.path) },

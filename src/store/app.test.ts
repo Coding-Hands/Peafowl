@@ -22,6 +22,7 @@ const ipcMock = vi.hoisted(() => ({
 }));
 const confirmMock = vi.hoisted(() => vi.fn());
 
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock("../lib/ipc", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/ipc")>()),
   ipc: ipcMock,
@@ -42,7 +43,7 @@ const outcome = (o: Record<string, unknown>) => ({
   ...o,
 });
 
-const settings: Settings = { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], trustedWorkspaces: [] };
+const settings: Settings = { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], trustedWorkspaces: [], skipUpdateChecks: true };
 
 const request = (path: string) => ({
   kind: "request" as const,
@@ -324,7 +325,7 @@ describe("tabs", () => {
 describe("M3: environments, tree operations and docs", () => {
   it("sends with the selected environment", async () => {
     await openOne();
-    useApp.setState({ settings: { ...settings, selectedEnvironments: { "/ws": "environments/Dev.json" }, gitHosts: [], trustedWorkspaces: [] } });
+    useApp.setState({ settings: { ...settings, selectedEnvironments: { "/ws": "environments/Dev.json" }, gitHosts: [], trustedWorkspaces: [], skipUpdateChecks: true } });
     ipcMock.sendRequest.mockResolvedValue(outcome({ response: { status: 200 } }));
     useApp.getState().sendTab(ONE);
     await vi.waitFor(() => expect(ipcMock.sendRequest).toHaveBeenCalled());

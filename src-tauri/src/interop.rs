@@ -99,8 +99,8 @@ pub struct PlanFolder {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum PlanItem {
-    Folder(PlanFolder),
-    Request(PlanRequest),
+    Folder(Box<PlanFolder>),
+    Request(Box<PlanRequest>),
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -167,7 +167,7 @@ pub struct ImportResult {
 }
 
 /// Container fields shared by collections and folders.
-fn container_extra(
+pub(crate) fn container_extra(
     description: &str,
     headers: &[KeyValue],
     auth: &Auth,
@@ -196,7 +196,7 @@ fn container_extra(
     Ok(extra)
 }
 
-fn write_container(
+pub(crate) fn write_container(
     dir: &Path,
     meta_file: &str,
     name: &str,
@@ -221,7 +221,7 @@ fn write_container(
     )
 }
 
-fn write_request(dir: &Path, r: &PlanRequest, order: i64) -> AppResult<()> {
+pub(crate) fn write_request(dir: &Path, r: &PlanRequest, order: i64) -> AppResult<()> {
     let name = if r.name.trim().is_empty() {
         "Request"
     } else {
@@ -468,13 +468,20 @@ pub struct ExportFolder {
     pub auth: Auth,
     pub variables: Vec<Variable>,
     pub items: Vec<ExportItem>,
+    /// OpenAPI source metadata (collections imported from a spec).
+    pub openapi: Value,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum ExportItem {
     Folder(Box<ExportFolder>),
-    Request { path: String, doc: Box<RequestDoc> },
+    Request {
+        path: String,
+        doc: Box<RequestDoc>,
+        /// The operation the request was generated from, if any.
+        openapi: Value,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -503,6 +510,39 @@ pub struct ExportData {
     pub environments: Vec<ExportEnvironment>,
     /// Items that couldn't be read (path: reason).
     pub problems: Vec<String>,
+    /// The saved copy of the OpenAPI spec the collection was imported from.
+    pub spec_copy: Option<String>,
+}
+
+/// A key the editor doesn't model (e.g. `openapi`), read from an item's file.
+pub(crate) fn raw_key(path: &Path, key: &str) -> Value {
+    crate::fsutil::read_object(path)
+        .ok()
+        .and_then(|m| m.get(key).cloned())
+        .unwrap_or(Value::Null)
+}
+
+/// Reads the spec copy named in a collection's `openapi.copy`, which must be
+/// a file inside the workspace's `openapi/` folder.
+pub(crate) fn read_spec_copy(workspace: &Path, meta: &Value) -> Option<String> {
+    let rel = meta.get("copy")?.as_str()?;
+    let p = Path::new(rel);
+    if p.is_absolute() || p.components().any(|c| !matches!(c, Component::Normal(_))) {
+        return None;
+    }
+    let dir = fs::canonicalize(workspace.join(SPEC_DIR)).ok()?;
+    let full = fs::canonicalize(workspace.join(p)).ok()?;
+    if !full.starts_with(&dir) {
+        return None;
+    }
+    crate::openapi::read_text(&full).ok()
+}
+
+fn container_openapi(workspace: &Path, rel: &str) -> Value {
+    match crate::paths::resolve_container(workspace, rel) {
+        Ok((dir, kind)) => raw_key(&crate::containers::meta_path(&dir, kind), "openapi"),
+        Err(_) => Value::Null,
+    }
 }
 
 fn find<'a>(nodes: &'a [TreeNode], path: &str) -> Option<&'a TreeNode> {
@@ -528,6 +568,9 @@ fn export_folder(
                 Ok(doc) => items.push(ExportItem::Request {
                     path: child.path.clone(),
                     doc: Box::new(doc),
+                    openapi: crate::request_doc::resolve_request_path(workspace, &child.path)
+                        .map(|p| raw_key(&p, "openapi"))
+                        .unwrap_or(Value::Null),
                 }),
                 Err(e) => problems.push(format!("{}: {e}", child.path)),
             },
@@ -545,6 +588,7 @@ fn export_folder(
         auth: doc.auth,
         variables: doc.variables,
         items,
+        openapi: container_openapi(workspace, &node.path),
     })
 }
 
@@ -585,7 +629,13 @@ pub fn export_data(
             }
         }
     }
+    let spec_copy = if node.kind == NodeKind::Collection {
+        read_spec_copy(workspace, &root.openapi)
+    } else {
+        None
+    };
     Ok(ExportData {
+        spec_copy,
         kind: if node.kind == NodeKind::Collection {
             "collection".into()
         } else {

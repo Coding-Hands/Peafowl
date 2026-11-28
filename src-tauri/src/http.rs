@@ -7,14 +7,14 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, USER_AGENT};
 use reqwest::{Client, Method, Url, redirect};
 use serde::{Deserialize, Serialize};
-use tokio::sync::oneshot;
+use tokio::sync::Notify;
 
 use crate::error::{AppError, AppResult};
 use crate::request_doc::{Body, KeyValue, MultipartField, PartKind, RequestSettings};
@@ -68,6 +68,21 @@ pub struct SendRequest {
     /// Query parameters from auth (API key in query), already resolved.
     #[serde(skip)]
     pub extra_query: Vec<(String, String)>,
+    /// Receives an event-stream response's text as it arrives. With a sink,
+    /// `text/event-stream` responses have no total timeout and stopping
+    /// them keeps what was received.
+    #[serde(skip)]
+    pub stream: Option<StreamSink>,
+}
+
+/// Callback for streamed response text.
+#[derive(Clone)]
+pub struct StreamSink(pub Arc<dyn Fn(String) + Send + Sync>);
+
+impl std::fmt::Debug for StreamSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StreamSink")
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -115,6 +130,8 @@ pub struct HttpResponse {
     pub redirected: bool,
     /// The URL that was requested, after variables were substituted.
     pub request_url: String,
+    /// An event stream that was received incrementally (and possibly stopped).
+    pub streamed: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -132,7 +149,7 @@ struct StoredBody {
 pub struct HttpEngine {
     /// One client per (follow redirects, verify TLS) so connections are reused.
     clients: Mutex<HashMap<(bool, bool), Client>>,
-    inflight: Mutex<HashMap<String, oneshot::Sender<()>>>,
+    inflight: Mutex<HashMap<String, Arc<Notify>>>,
     store: Mutex<VecDeque<StoredBody>>,
 }
 
@@ -157,10 +174,14 @@ impl HttpEngine {
         Self::default()
     }
 
-    /// Cancels a running request. Returns false if it was not running.
+    /// Cancels a running request (or stops a streaming one). Returns false
+    /// if it was not running.
     pub fn cancel(&self, request_id: &str) -> bool {
         match lock(&self.inflight).remove(request_id) {
-            Some(tx) => tx.send(()).is_ok(),
+            Some(notify) => {
+                notify.notify_one();
+                true
+            }
             None => false,
         }
     }
@@ -174,17 +195,13 @@ impl HttpEngine {
     }
 
     pub async fn send(&self, req: SendRequest, scopes: &[Scope]) -> AppResult<HttpResponse> {
-        let (tx, rx) = oneshot::channel();
-        lock(&self.inflight).insert(req.request_id.clone(), tx);
+        let cancel = Arc::new(Notify::new());
+        lock(&self.inflight).insert(req.request_id.clone(), cancel.clone());
         let _guard = InflightGuard {
             engine: self,
             id: req.request_id.clone(),
         };
-
-        tokio::select! {
-            result = self.execute(req, scopes) => result,
-            _ = rx => Err(AppError::Cancelled),
-        }
+        self.execute(req, scopes, &cancel).await
     }
 
     fn client(&self, follow_redirects: bool, verify_tls: bool) -> AppResult<Client> {
@@ -209,7 +226,12 @@ impl HttpEngine {
         Ok(client)
     }
 
-    async fn execute(&self, req: SendRequest, scopes: &[Scope]) -> AppResult<HttpResponse> {
+    async fn execute(
+        &self,
+        req: SendRequest,
+        scopes: &[Scope],
+        cancel: &Notify,
+    ) -> AppResult<HttpResponse> {
         let prepared = prepare(&req, scopes)?;
         let settings = &req.settings;
         let follow = settings.follow_redirects.unwrap_or(true);
@@ -220,9 +242,6 @@ impl HttpEngine {
         let mut builder = client
             .request(prepared.method, prepared.url.clone())
             .headers(prepared.headers);
-        if timeout_ms > 0 {
-            builder = builder.timeout(Duration::from_millis(timeout_ms));
-        }
         builder = match prepared.body {
             PreparedBody::None => builder,
             PreparedBody::Bytes(bytes) => builder.body(bytes),
@@ -230,7 +249,11 @@ impl HttpEngine {
         };
 
         let started = Instant::now();
-        let response = builder.send().await.map_err(|e| classify(&e, timeout_ms))?;
+        let deadline = (timeout_ms > 0).then(|| started + Duration::from_millis(timeout_ms));
+        let response = tokio::select! {
+            r = until(deadline, timeout_ms, builder.send()) => r?,
+            _ = cancel.notified() => return Err(AppError::Cancelled),
+        };
         let ttfb = started.elapsed();
 
         let status = response.status();
@@ -250,14 +273,43 @@ impl HttpEngine {
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
 
+        let sink = req
+            .stream
+            .clone()
+            .filter(|_| is_event_stream(content_type.as_deref()));
+        // An event stream has no natural end: no total timeout once it starts.
+        let body_deadline = if sink.is_some() { None } else { deadline };
         let mut bytes = Vec::new();
+        let mut pending: Vec<u8> = Vec::new();
         let mut stream = response.bytes_stream();
-        while let Some(chunk) = stream.next().await {
+        loop {
+            let next = tokio::select! {
+                r = until(body_deadline, timeout_ms, async { Ok::<_, reqwest::Error>(stream.next().await) }) => r?,
+                _ = cancel.notified() => {
+                    if sink.is_some() {
+                        break; // Stopping a stream keeps what was received.
+                    }
+                    return Err(AppError::Cancelled);
+                }
+            };
+            let Some(chunk) = next else { break };
             let chunk = chunk.map_err(|e| classify(&e, timeout_ms))?;
             if bytes.len() as u64 + chunk.len() as u64 > MAX_BODY_BYTES {
                 return Err(AppError::ResponseTooLarge(MAX_BODY_BYTES / 1024 / 1024));
             }
             bytes.extend_from_slice(&chunk);
+            if let Some(sink) = &sink {
+                // Only pass on complete UTF-8 sequences.
+                pending.extend_from_slice(&chunk);
+                let valid = match std::str::from_utf8(&pending) {
+                    Ok(s) => s.len(),
+                    Err(e) => e.valid_up_to(),
+                };
+                if valid > 0 {
+                    (sink.0)(String::from_utf8_lossy(&pending[..valid]).into_owned());
+                    pending.drain(..valid);
+                }
+            }
         }
         let total = started.elapsed();
 
@@ -287,6 +339,7 @@ impl HttpEngine {
             redirected: final_url != prepared.url.as_str(),
             url: final_url,
             request_url: prepared.url.to_string(),
+            streamed: sink.is_some(),
         })
     }
 
@@ -299,6 +352,33 @@ impl HttpEngine {
                 total -= old.bytes.len();
             }
         }
+    }
+}
+
+fn is_event_stream(content_type: Option<&str>) -> bool {
+    content_type
+        .and_then(|ct| ct.split(';').next())
+        .is_some_and(|ct| ct.trim().eq_ignore_ascii_case("text/event-stream"))
+}
+
+/// Runs a network step with an optional overall deadline.
+async fn until<T>(
+    deadline: Option<Instant>,
+    timeout_ms: u64,
+    fut: impl std::future::Future<Output = Result<T, reqwest::Error>>,
+) -> AppResult<T> {
+    let timed_out = || {
+        AppError::Timeout(format!(
+            "No complete response within {} s. Increase the timeout in the request's Settings tab if needed.",
+            timeout_ms as f64 / 1000.0
+        ))
+    };
+    match deadline {
+        Some(d) => match tokio::time::timeout_at(d.into(), fut).await {
+            Ok(r) => r.map_err(|e| classify(&e, timeout_ms)),
+            Err(_) => Err(timed_out()),
+        },
+        None => fut.await.map_err(|e| classify(&e, timeout_ms)),
     }
 }
 
@@ -340,6 +420,22 @@ fn prepare(req: &SendRequest, scopes: &[Scope]) -> AppResult<Prepared> {
             Some("text/plain; charset=utf-8"),
         ),
         Body::Xml { text } => (bytes_or_none(vars.resolve(text)), Some("application/xml")),
+        Body::Graphql { query, variables } => {
+            let query = vars.resolve(query);
+            let variables = vars.resolve(variables);
+            let mut payload = serde_json::Map::new();
+            payload.insert("query".into(), serde_json::Value::String(query));
+            if !variables.trim().is_empty() {
+                let parsed: serde_json::Value = serde_json::from_str(&variables).map_err(|e| {
+                    AppError::InvalidInput(format!("GraphQL variables aren't valid JSON: {e}"))
+                })?;
+                payload.insert("variables".into(), parsed);
+            }
+            (
+                PreparedBody::Bytes(serde_json::to_vec(&payload).unwrap_or_default()),
+                Some("application/json"),
+            )
+        }
         Body::FormUrlEncoded { fields } => {
             let pairs: Vec<(String, String)> = fields
                 .iter()
@@ -670,6 +766,7 @@ mod tests {
             name: String::new(),
             extra_headers: vec![],
             extra_query: vec![],
+            stream: None,
         }
     }
 
@@ -1054,5 +1151,110 @@ mod tests {
                 .stored_body(&(STORE_MAX_ENTRIES + 4).to_string())
                 .is_some()
         );
+    }
+
+    #[tokio::test]
+    async fn graphql_body_is_sent_as_json() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(header("content-type", "application/json"))
+            .and(body_string(
+                r#"{"query":"query($id: ID!) { user(id: $id) { name } }","variables":{"id":"7"}}"#,
+            ))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let mut r = req("post", server.uri());
+        r.body = Body::Graphql {
+            query: "query($id: ID!) { user(id: $id) { name } }".into(),
+            variables: "{ \"id\": \"{{userId}}\" }".into(),
+        };
+        let scopes = vec![std::collections::HashMap::from([(
+            "userId".to_string(),
+            "7".to_string(),
+        )])];
+        assert_eq!(
+            HttpEngine::new()
+                .send(r.clone(), &scopes)
+                .await
+                .unwrap()
+                .status,
+            200
+        );
+
+        r.body = Body::Graphql {
+            query: "{ a }".into(),
+            variables: "{ nope".into(),
+        };
+        assert!(matches!(
+            HttpEngine::new().send(r, &scopes).await,
+            Err(AppError::InvalidInput(m)) if m.contains("GraphQL variables")
+        ));
+    }
+
+    /// A server that sends an event stream in chunks, then waits.
+    async fn sse_server(close_after: bool) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf).await;
+            sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            // "é" split across two writes checks UTF-8 handling.
+            for chunk in [
+                &b"event: tick\ndata: {\"n\":1}\n\n"[..],
+                &b"data: caf\xc3"[..],
+                &b"\xa9\n\n"[..],
+            ] {
+                sock.write_all(chunk).await.unwrap();
+                sock.flush().await.unwrap();
+                tokio::time::sleep(Duration::from_millis(80)).await;
+            }
+            if !close_after {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+        });
+        format!("http://{addr}/events")
+    }
+
+    #[tokio::test]
+    async fn event_streams_arrive_incrementally_and_can_be_stopped() {
+        let url = sse_server(false).await;
+        let engine = Arc::new(HttpEngine::new());
+        let got = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink_got = got.clone();
+        let mut r = req("get", url);
+        r.settings.timeout_ms = Some(150); // only applies until the stream starts
+        r.stream = Some(StreamSink(Arc::new(move |t| {
+            sink_got.lock().unwrap().push(t)
+        })));
+        let id = r.request_id.clone();
+        let e2 = engine.clone();
+        let task = tokio::spawn(async move { e2.send(r, &[]).await });
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert_eq!(
+            got.lock().unwrap().concat(),
+            "event: tick\ndata: {\"n\":1}\n\ndata: café\n\n"
+        );
+        assert!(got.lock().unwrap().len() >= 2, "delivered in pieces");
+        assert!(engine.cancel(&id));
+        let res = task.await.unwrap().unwrap();
+        assert!(res.streamed);
+        assert!(
+            matches!(&res.body, ResponseBody::Text { text } if text.ends_with("data: café\n\n"))
+        );
+    }
+
+    #[tokio::test]
+    async fn event_streams_without_a_sink_are_buffered() {
+        let url = sse_server(true).await;
+        let res = HttpEngine::new().send(req("get", url), &[]).await.unwrap();
+        assert!(!res.streamed);
+        assert!(matches!(&res.body, ResponseBody::Text { text } if text.contains("data: café")));
     }
 }

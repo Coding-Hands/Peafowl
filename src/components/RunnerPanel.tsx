@@ -35,7 +35,9 @@ export function RunnerPanel({ tab }: { tab: Tab }) {
   const [onlyFailed, setOnlyFailed] = useState(false);
 
   const planned = useMemo(() => requestsUnder(node), [node]);
-  useEffect(() => ensure(tab.key), [tab.key, ensure]);
+  useEffect(() => {
+    ensure(tab.key);
+  }, [tab.key, ensure]);
   if (!state) return null;
   if (!node || !tab.path) {
     return <p className="p-4 text-muted">This collection or folder no longer exists.</p>;

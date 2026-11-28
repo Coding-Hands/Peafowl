@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Monitor, Moon, Sun, Trash2 } from "lucide-react";
 import { selectGitHosts, useApp } from "../store/app";
 import { ipc, toAppError } from "../lib/ipc";
@@ -43,10 +43,82 @@ export function SettingsDialog() {
         </div>
       </fieldset>
       <GitTokens />
+      <Updates />
+      <CrashReports />
       <p className="mt-4 text-xs text-muted">
         Settings are stored on this computer only and are never written to a workspace.
       </p>
     </Modal>
+  );
+}
+
+/** Update checks (plan §14.1): on by default, never installs without asking. */
+function Updates() {
+  const update = useApp((s) => s.update);
+  const skip = useApp((s) => s.settings?.skipUpdateChecks ?? false);
+  const setSkip = useApp((s) => s.setSkipUpdateChecks);
+  const check = useApp((s) => s.checkForUpdates);
+  const status =
+    update.status === "checking"
+      ? "Checking…"
+      : update.status === "upToDate"
+        ? `You have the latest version (${update.currentVersion}).`
+        : update.status === "available"
+          ? `Version ${update.version} is available (see the banner at the top).`
+          : update.status === "unavailable"
+            ? update.reason
+            : update.status === "error"
+              ? update.message
+              : update.status === "installing"
+                ? `Installing ${update.version}…`
+                : "";
+  return (
+    <section aria-label="Updates" className="mt-5">
+      <h3 className="mb-1 font-medium">Updates</h3>
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={!skip} onChange={(e) => void setSkip(!e.target.checked)} className="accent-[var(--accent)]" />
+        Check for updates when the app starts
+      </label>
+      <p className="mt-1 text-xs text-muted">Updates are signed and only installed when you choose to.</p>
+      <div className="mt-2 flex items-center gap-2">
+        <Button className="h-7 text-xs" onClick={() => void check(true)} disabled={update.status === "checking" || update.status === "installing"}>
+          Check now
+        </Button>
+        <span role="status" className={update.status === "error" ? "text-xs text-danger" : "text-xs text-muted"}>
+          {status}
+        </span>
+      </div>
+    </section>
+  );
+}
+
+/** Crash reports stay on this computer (plan §14.2). */
+function CrashReports() {
+  const [info, setInfo] = useState<{ count: number; dir: string } | null>(null);
+  const showError = useApp((s) => s.showError);
+  useEffect(() => {
+    ipc.crashReports.info().then(setInfo, () => setInfo(null));
+  }, []);
+  return (
+    <section aria-label="Crash reports" className="mt-5">
+      <h3 className="mb-1 font-medium">Crash reports</h3>
+      <p className="text-xs text-muted">
+        If the app crashes, a report is saved on this computer ({info ? `${info.count} saved` : "none yet"}). Nothing is sent anywhere; you can
+        attach a report to an issue if you choose. Reports contain no request data.
+      </p>
+      <Button
+        className="mt-2 h-7 text-xs"
+        onClick={async () => {
+          try {
+            await ipc.crashReports.open();
+          } catch (err) {
+            showError(toAppError(err));
+          }
+        }}
+      >
+        Open crash reports folder
+      </Button>
+    </section>
   );
 }
 

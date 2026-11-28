@@ -26,6 +26,7 @@ const METHOD_CLASSES: Record<string, string> = {
   DELETE: "text-red-600 dark:text-red-400",
   HEAD: "text-teal-600 dark:text-teal-400",
   OPTIONS: "text-fuchsia-600 dark:text-fuchsia-400",
+  WS: "text-cyan-600 dark:text-cyan-400",
 };
 
 export function methodClass(method: string | null): string {

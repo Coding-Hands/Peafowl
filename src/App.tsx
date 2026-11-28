@@ -8,6 +8,7 @@ import { ImportDialog } from "./components/ImportDialog";
 import { InteropImportDialog } from "./components/InteropImportDialog";
 import { CurlImportDialog } from "./components/CurlImportDialog";
 import { ExportDialog } from "./components/ExportDialog";
+import { SpecSyncDialog } from "./components/SpecSyncDialog";
 import { MoveDialog } from "./components/MoveDialog";
 import { NamePromptDialog } from "./components/NamePromptDialog";
 import { Sidebar } from "./components/Sidebar";
@@ -18,6 +19,7 @@ import { InitWorkspaceDialog } from "./components/InitWorkspaceDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { TabBar, TabContent } from "./components/Tabs";
 import { TopBar } from "./components/TopBar";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { WelcomeScreen } from "./components/WelcomeScreen";
 
 const MAIN_LAYOUT = "main";
@@ -38,6 +40,7 @@ export default function App() {
   return (
     <div className="flex h-full flex-col">
       <TopBar />
+      <UpdateBanner />
       <ErrorBanner />
       <main className="min-h-0 flex-1">
         {/* Wait for settings so the saved panel layout is applied on first render. */}
@@ -55,6 +58,7 @@ export default function App() {
       <InteropImportDialog />
       <CurlImportDialog />
       <ExportDialog />
+      <SpecSyncDialog />
     </div>
   );
 }

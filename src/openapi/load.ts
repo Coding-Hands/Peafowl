@@ -49,7 +49,22 @@ function versionOf(doc: Record<string, unknown>): string {
   return String(doc.openapi ?? doc.swagger ?? "");
 }
 
-export async function loadSpec(input: LoadInput, readRef: RefReader): Promise<LoadOutput> {
+export type DocumentOutput =
+  | { status: "needsHosts"; hosts: string[] }
+  | { status: "error"; message: string }
+  | {
+      status: "ok";
+      /** External references inlined, not dereferenced (what the spec copy stores). */
+      bundled: Record<string, unknown>;
+      /** Fully dereferenced (may contain cycles). */
+      doc: Record<string, unknown>;
+      specVersion: string;
+      upgradedFrom: string | null;
+      errors: string[];
+    };
+
+/** Parses, bundles, upgrades, validates and dereferences a document. */
+export async function loadDocument(input: Omit<LoadInput, "options">, readRef: RefReader): Promise<DocumentOutput> {
   let root: unknown;
   try {
     root = parseDocument(input.text);
@@ -114,9 +129,19 @@ export async function loadSpec(input: LoadInput, readRef: RefReader): Promise<Lo
   const deref = dereference(bundled);
   const doc = (deref.schema ?? deref.specification) as Record<string, unknown> | undefined;
   if (!doc) return { status: "error", message: errors[0] ?? "The document couldn't be resolved." };
+  return { status: "ok", bundled, doc, specVersion: versionOf(bundled), upgradedFrom, errors };
+}
 
+export async function loadSpec(input: LoadInput, readRef: RefReader): Promise<LoadOutput> {
+  const loaded = await loadDocument(input, readRef);
+  if (loaded.status !== "ok") return loaded;
+  return buildResult(input, loaded);
+}
+
+/** Converts a loaded document into an import plan with source metadata and a spec copy. */
+export async function buildResult(input: LoadInput, loaded: Extract<DocumentOutput, { status: "ok" }>): Promise<Extract<LoadOutput, { status: "ok" }>> {
+  const { bundled, doc, specVersion, upgradedFrom, errors } = loaded;
   const result = convert(doc, { ...input.options, specUrl: input.source.kind === "url" ? input.source.url : undefined });
-  const specVersion = versionOf(bundled);
   if (specVersion.startsWith("3.2")) {
     result.notes.unshift("OpenAPI 3.2 isn't fully supported yet; 3.2-only features may be missing.");
   }

@@ -41,6 +41,9 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: Versions agree across manifests
+        run: node scripts/version.mjs --check
+
       - name: Frontend type check, tests and build
         run: |
           pnpm typecheck

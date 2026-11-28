@@ -51,6 +51,8 @@ pub struct Settings {
     /// workspaces (cloned, pulled or opened from elsewhere) are skipped until
     /// the user reviews and trusts them.
     pub trusted_workspaces: Vec<String>,
+    /// Don't check for updates when the app starts (plan §14.1).
+    pub skip_update_checks: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -68,6 +70,7 @@ pub struct SettingsPatch {
     pub theme: Option<Theme>,
     pub panel_layout: Option<PanelLayoutPatch>,
     pub selected_environment: Option<EnvironmentSelection>,
+    pub skip_update_checks: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -119,6 +122,9 @@ impl SettingsStore {
             }
             if let Some(PanelLayoutPatch { group_id, layout }) = patch.panel_layout {
                 s.panel_layouts.insert(group_id, layout);
+            }
+            if let Some(skip) = patch.skip_update_checks {
+                s.skip_update_checks = skip;
             }
             if let Some(sel) = patch.selected_environment {
                 match sel.environment_path {
@@ -246,10 +252,12 @@ mod tests {
                     workspace_path: "/ws".into(),
                     environment_path: Some("environments/Dev.json".into()),
                 }),
+                skip_update_checks: Some(true),
             })
             .unwrap();
         let reloaded = SettingsStore::load(dir.path().join("settings.json")).get();
         assert_eq!(reloaded.theme, Theme::Dark);
+        assert!(reloaded.skip_update_checks);
         assert_eq!(reloaded.panel_layouts["main"]["sidebar"], 25.0);
         assert_eq!(
             reloaded.selected_environments["/ws"],

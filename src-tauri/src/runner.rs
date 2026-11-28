@@ -91,7 +91,12 @@ pub struct RunSummary {
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase", tag = "type")]
+// rename_all renames variants; rename_all_fields renames the fields inside them.
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "type"
+)]
 pub enum RunEvent {
     Started {
         run_id: String,
@@ -408,6 +413,28 @@ pub async fn run(
                     scripts_skipped: false,
                     passed: false,
                 },
+                Ok(doc) if doc.protocol == crate::request_doc::Protocol::Websocket => {
+                    RunItemResult {
+                        iteration,
+                        index,
+                        path: path.clone(),
+                        name: doc.name.clone(),
+                        method: "WS".into(),
+                        url: doc.url.clone(),
+                        status: None,
+                        status_text: None,
+                        time_ms: None,
+                        size: None,
+                        error: Some(
+                            "Skipped: WebSocket requests aren't run by the collection runner."
+                                .into(),
+                        ),
+                        pre_script: None,
+                        post_script: None,
+                        scripts_skipped: false,
+                        passed: true,
+                    }
+                }
                 Ok(doc) => {
                     let request_id = format!("{run_id}:{iteration}:{index}");
                     *control
@@ -429,6 +456,7 @@ pub async fn run(
                         name: doc.name,
                         extra_headers: vec![],
                         extra_query: vec![],
+                        stream: None,
                     };
                     let x = Exec {
                         workspace: workspace.clone(),
@@ -725,6 +753,20 @@ mod tests {
                 .contains("cancelled")
         );
         assert!(summary.duration_ms < 5000.0);
+    }
+
+    #[test]
+    fn events_serialize_with_camel_case_fields() {
+        let e = serde_json::to_value(RunEvent::Started {
+            run_id: "r".into(),
+            iterations: 1,
+            requests: vec![],
+        })
+        .unwrap();
+        assert_eq!(
+            e,
+            serde_json::json!({ "type": "started", "runId": "r", "iterations": 1, "requests": [] })
+        );
     }
 
     #[test]

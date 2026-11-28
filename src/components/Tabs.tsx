@@ -25,7 +25,7 @@ function useTabLabel(tab: Tab): { name: string; badge: React.ReactNode } {
 
   switch (tab.kind) {
     case "request": {
-      const method = draft?.method ?? node?.method ?? null;
+      const method = draft ? (draft.protocol === "websocket" ? "WS" : draft.method) : (node?.method ?? null);
       return {
         name: draft?.name ?? node?.name ?? tab.key,
         badge: <span className={cn("font-mono text-[10px] font-semibold", methodClass(method))}>{methodLabel(method)}</span>,

@@ -4,7 +4,7 @@ An open-source, local-first desktop API client. Collections are plain files
 designed to live in Git, so teams collaborate with the Git hosting they
 already use. No account, server or subscription is required.
 
-> **Status:** early development, milestone M8 (Postman, Bruno and cURL import and export). The product and technical plan is in
+> **Status:** early development, milestone M11 (packaging and release automation). The product and technical plan is in
 > [api_client_product_technical_plan.md](api_client_product_technical_plan.md).
 > "CHAPI Client" is a working name.
 
@@ -173,6 +173,37 @@ already use. No account, server or subscription is required.
   workspace they're only imported if you choose to.
 - Details: [docs/import-export.md](docs/import-export.md).
 
+**OpenAPI export and spec sync (M9)**
+
+- Export a collection or folder as an OpenAPI 3.1 document (YAML or JSON),
+  validated after export. Collections imported from a spec keep that spec's
+  responses, components and extensions.
+- Check an imported collection against a new version of its spec: review
+  added, removed and changed operations, then apply selected changes. Edited
+  fields, scripts and settings are kept. See
+  [docs/import-export.md](docs/import-export.md).
+
+**GraphQL, WebSocket and server-sent events (M10)**
+
+- GraphQL body type: query and variables editors, sent as JSON.
+- WebSocket requests: connect with resolved headers and auth, send saved
+  messages with variables, and see a timestamped message log.
+- `text/event-stream` responses are shown as they arrive and can be stopped
+  without losing what was received; an Events tab lists them.
+- Details: [docs/protocols.md](docs/protocols.md). gRPC and MQTT aren't
+  supported.
+
+**Packaging and updates (M11)**
+
+- Installers for Windows (NSIS, MSI), macOS (universal DMG, signed and
+  notarized when credentials are configured) and Linux (AppImage, DEB, RPM),
+  built by the release workflow on a version tag.
+- Signed in-app updates from GitHub Releases: checked at startup (can be
+  turned off in Settings), installed only when you click Install.
+- Crash reports are saved locally and never sent.
+- How to release: [docs/releasing.md](docs/releasing.md). Changes:
+  [CHANGELOG.md](CHANGELOG.md).
+
 **Not yet:** resolving merge conflicts inside the app (planned for the
 release candidate; use your editor for now), managing remotes, SSH key
 passphrase prompts (use ssh-agent), OAuth device-code and password grants,
@@ -243,6 +274,8 @@ cargo test
 ```
 
 Build a debug binary without installers: `pnpm tauri build --debug --no-bundle`.
+Build installers for your OS: `pnpm tauri build`. Releases are built and
+signed by CI; see [docs/releasing.md](docs/releasing.md).
 
 ## Project structure
 
@@ -264,6 +297,10 @@ Build a debug binary without installers: `pnpm tauri build --debug --no-bundle`.
 | `src-tauri/src/scripting/` | Script sandbox (QuickJS) and the script API prelude |
 | `src-tauri/src/exec.rs` | Runs a request end to end: variables, scripts, auth, HTTP; runtime variables |
 | `src-tauri/src/runner.rs` | Collection runner, data files |
+| `src-tauri/src/ws.rs` | WebSocket client |
+| `src-tauri/src/updates.rs`, `crash.rs` | In-app updates, local crash reports |
+| `scripts/` | Version bump/check and release configuration |
+| `.github/workflows/` | CI (all platforms) and the release workflow |
 | `src/lib/reports.ts` | JSON and JUnit XML run reports |
 | `src/interop/` | Postman, Bruno and cURL conversion |
 | `src-tauri/src/interop.rs` | Writing imports as collections, reading collections for export, Bruno folder I/O |

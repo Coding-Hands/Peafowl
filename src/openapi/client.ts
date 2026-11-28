@@ -3,6 +3,7 @@
 
 import { ipc } from "../lib/ipc";
 import type { LoadInput, LoadOutput } from "./load";
+import type { DiffInput, DiffOutput, ExportInput, ExportOutput } from "./tasks";
 
 /** For file imports, the token of the spec opened in Rust. */
 export interface SpecContext {
@@ -10,9 +11,24 @@ export interface SpecContext {
 }
 
 export function loadInWorker(input: LoadInput, ctx: SpecContext): Promise<LoadOutput> {
-  return new Promise((resolve) => {
+  return runInWorker("load", input, ctx) as Promise<LoadOutput>;
+}
+
+/** Compares a collection's saved spec with a new version. */
+export function diffInWorker(input: DiffInput, ctx: SpecContext): Promise<DiffOutput> {
+  return runInWorker("diff", input, ctx) as Promise<DiffOutput>;
+}
+
+/** Converts export data to an OpenAPI document (and validates it). */
+export function exportInWorker(input: ExportInput): Promise<ExportOutput> {
+  return runInWorker("export", input, { token: null }) as Promise<ExportOutput>;
+}
+
+function runInWorker(type: "load" | "diff" | "export", input: unknown, ctx: SpecContext): Promise<unknown> {
+  type Output = { status: "error"; message: string } | Record<string, unknown>;
+  return new Promise<Output>((resolve) => {
     const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-    const finish = (output: LoadOutput) => {
+    const finish = (output: Output) => {
       worker.terminate();
       resolve(output);
     };
@@ -20,7 +36,7 @@ export function loadInWorker(input: LoadInput, ctx: SpecContext): Promise<LoadOu
     worker.onmessage = async (event: MessageEvent) => {
       const msg = event.data;
       if (msg.type === "done") {
-        finish(msg.output as LoadOutput);
+        finish(msg.output as Output);
         return;
       }
       if (msg.type === "readRef") {
@@ -38,6 +54,6 @@ export function loadInWorker(input: LoadInput, ctx: SpecContext): Promise<LoadOu
         }
       }
     };
-    worker.postMessage({ type: "load", id: 1, input });
+    worker.postMessage({ type, id: 1, input });
   });
 }

@@ -20,6 +20,7 @@ import { toCurl } from "../lib/snippets";
 import { docKey, isDocDirty, useDocs, type DocKind } from "./docs";
 import { dirtyKeys, isDirty, useEditors } from "./editors";
 import { useRunner } from "./runner";
+import { listen } from "@tauri-apps/api/event";
 
 export type TabKind = "request" | DocKind | "git" | "runner";
 
@@ -35,6 +36,15 @@ export interface Tab {
 }
 
 export type InteropSource = "postman" | "bruno" | "curl";
+
+export type UpdateState =
+  | { status: "idle" }
+  | { status: "checking" }
+  | { status: "upToDate"; currentVersion: string }
+  | { status: "unavailable"; reason: string }
+  | { status: "available"; version: string; currentVersion: string; notes: string | null; dismissed: boolean }
+  | { status: "installing"; version: string; downloaded: number; total: number | null }
+  | { status: "error"; message: string };
 
 /** A folder the user chose that is not yet a workspace. */
 export interface PendingInit {
@@ -76,6 +86,9 @@ interface AppState {
   interopImport: InteropSource | null;
   /** Collection or folder being exported. */
   exportTarget: string | null;
+  /** Collection being compared with a new version of its OpenAPI spec. */
+  specSync: string | null;
+  update: UpdateState;
   namePrompt: NamePrompt | null;
   /** Item being moved with the "Move to…" dialog. */
   moving: string | null;
@@ -136,6 +149,12 @@ interface AppState {
   setImportOpen: (open: boolean) => void;
   setInteropImport: (source: InteropSource | null) => void;
   setExportTarget: (path: string | null) => void;
+  setSpecSync: (path: string | null) => void;
+  /** Checks for an update; `manual` checks also report "up to date" and errors. */
+  checkForUpdates: (manual: boolean) => Promise<void>;
+  installUpdate: () => Promise<void>;
+  dismissUpdate: () => void;
+  setSkipUpdateChecks: (skip: boolean) => Promise<void>;
   /** Opens a new scratch request filled in from an import. */
   newScratchFrom: (doc: Partial<RequestDoc>) => void;
   /** Shows a reloaded workspace (after an import) and refreshes editors' context. */
@@ -288,11 +307,16 @@ export const useApp = create<AppState>((set, get) => {
     importOpen: false,
     interopImport: null,
     exportTarget: null,
+    specSync: null,
+    update: { status: "idle" },
     namePrompt: null,
 
     loadSettings: () =>
       run(async () => {
-        set({ settings: await ipc.getSettings() });
+        const settings = await ipc.getSettings();
+        set({ settings });
+        // Plan §14.1: check at startup unless turned off; never install without asking.
+        if (!settings.skipUpdateChecks) void get().checkForUpdates(false);
       }),
 
     setTheme: (theme) =>
@@ -627,10 +651,16 @@ export const useApp = create<AppState>((set, get) => {
     sendTab: (key) => {
       const workspace = get().workspace;
       if (!workspace) return;
-      void useEditors.getState().send(key, {
-        workspacePath: workspace.path,
-        environmentPath: selectedEnvironment(get())?.path ?? null,
-      });
+      const ctx = { workspacePath: workspace.path, environmentPath: selectedEnvironment(get())?.path ?? null };
+      const editors = useEditors.getState();
+      const editor = editors.editors[key];
+      if (editor?.draft.protocol === "websocket") {
+        // Send connects first; once open it sends the message.
+        if (editor.ws?.status === "open") void editors.sendMessage(key);
+        else void editors.connect(key, ctx);
+        return;
+      }
+      void editors.send(key, ctx);
     },
 
     sendActive: () => {
@@ -661,6 +691,54 @@ export const useApp = create<AppState>((set, get) => {
     setImportOpen: (importOpen) => set({ importOpen }),
     setInteropImport: (interopImport) => set({ interopImport }),
     setExportTarget: (exportTarget) => set({ exportTarget }),
+    setSpecSync: (specSync) => set({ specSync }),
+
+    checkForUpdates: async (manual) => {
+      const current = get().update.status;
+      if (current === "checking" || current === "installing") return;
+      set({ update: { status: "checking" } });
+      try {
+        const r = await ipc.updates.check();
+        if (r.status === "available") {
+          set({ update: { status: "available", version: r.version, currentVersion: r.currentVersion, notes: r.notes, dismissed: false } });
+        } else if (r.status === "upToDate") {
+          set({ update: manual ? { status: "upToDate", currentVersion: r.currentVersion } : { status: "idle" } });
+        } else {
+          set({ update: manual ? { status: "unavailable", reason: r.reason } : { status: "idle" } });
+        }
+      } catch (err) {
+        // Background checks fail quietly (offline etc.).
+        set({ update: manual ? { status: "error", message: toAppError(err).message } : { status: "idle" } });
+      }
+    },
+
+    installUpdate: async () => {
+      const u = get().update;
+      if (u.status !== "available") return;
+      if (!(await confirmDiscardAll("Install the update and restart"))) return;
+      set({ update: { status: "installing", version: u.version, downloaded: 0, total: null } });
+      const stop = await listen<{ downloaded: number; total: number | null }>("update-progress", (e) => {
+        const cur = get().update;
+        if (cur.status === "installing") set({ update: { ...cur, downloaded: e.payload.downloaded, total: e.payload.total } });
+      });
+      try {
+        await ipc.updates.install(); // restarts the app on success
+      } catch (err) {
+        set({ update: { status: "error", message: toAppError(err).message } });
+      } finally {
+        stop();
+      }
+    },
+
+    dismissUpdate: () => {
+      const u = get().update;
+      if (u.status === "available") set({ update: { ...u, dismissed: true } });
+    },
+
+    setSkipUpdateChecks: (skip) =>
+      run(async () => {
+        set({ settings: await ipc.updateSettings({ skipUpdateChecks: skip }) });
+      }),
 
     newScratchFrom: (doc) => {
       get().newScratchRequest();

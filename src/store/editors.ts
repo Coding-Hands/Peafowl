@@ -1,7 +1,28 @@
 import { create } from "zustand";
+import { listen } from "@tauri-apps/api/event";
 import { ipc, newId, toAppError } from "../lib/ipc";
 import { emptyRequest, remapPath, sameDoc } from "../lib/http";
-import type { AppError, HttpResponse, RequestContext, RequestDoc, RequestInspection, ScriptOutcome } from "../lib/types";
+import type { AppError, HttpResponse, RequestContext, RequestDoc, RequestInspection, ScriptOutcome, WsEvent } from "../lib/types";
+
+export interface WsLogEntry {
+  dir: "in" | "out" | "info" | "error";
+  text: string;
+  /** Size, for binary messages. */
+  binary?: number;
+  truncated?: boolean;
+  /** Unix time in ms. */
+  at: number;
+}
+
+export interface WsState {
+  status: "connecting" | "open" | "closed";
+  connectionId: string | null;
+  url: string | null;
+  protocol: string | null;
+  log: WsLogEntry[];
+}
+
+const MAX_WS_LOG = 2000;
 
 /** Editing state for one request tab. */
 export interface Editor {
@@ -25,6 +46,10 @@ export interface Editor {
   scriptsSkipped: boolean;
   /** Shown after a cURL command was pasted in: what couldn't be imported. */
   importNotes: string[] | null;
+  /** Event-stream text received so far for the request in flight. */
+  stream: string;
+  /** WebSocket connection state (WebSocket requests). */
+  ws: WsState | null;
   /** Variables in scope and inherited headers, for display. */
   inspection: RequestInspection | null;
 }
@@ -45,6 +70,12 @@ interface EditorsState {
   send: (key: string, ctx: SendContext) => Promise<void>;
   inspect: (key: string, ctx: SendContext) => Promise<void>;
   cancel: (key: string) => void;
+  /** WebSocket: open a connection for the request. */
+  connect: (key: string, ctx: SendContext) => Promise<void>;
+  /** WebSocket: send the request's message (its body text). */
+  sendMessage: (key: string) => Promise<void>;
+  disconnect: (key: string) => void;
+  clearLog: (key: string) => void;
   remove: (key: string) => void;
   /** Re-keys editors after a file or folder was renamed or moved. */
   remap: (from: string, to: string) => void;
@@ -79,6 +110,8 @@ const blankEditor = (filePath: string | null): Editor => ({
   postScript: null,
   scriptsSkipped: false,
   importNotes: null,
+  stream: "",
+  ws: null,
   inspection: null,
 });
 
@@ -87,9 +120,50 @@ const contextFor = (editor: Editor, ctx: SendContext): RequestContext => ({
   environmentPath: ctx.environmentPath,
 });
 
+let listening: Promise<void> | null = null;
+
 export const useEditors = create<EditorsState>((set, get) => {
   const patch = (key: string, change: Partial<Editor>) =>
     set((s) => (s.editors[key] ? { editors: { ...s.editors, [key]: { ...s.editors[key], ...change } } } : {}));
+  const keyWhere = (pred: (e: Editor) => boolean) => Object.keys(get().editors).find((k) => pred(get().editors[k]));
+  const log = (key: string, entry: WsLogEntry, change: Partial<WsState> = {}) => {
+    const ws = get().editors[key]?.ws;
+    if (!ws) return;
+    const entries = [...ws.log, entry];
+    patch(key, { ws: { ...ws, ...change, log: entries.length > MAX_WS_LOG ? entries.slice(-MAX_WS_LOG) : entries } });
+  };
+
+  /** Streamed response text and WebSocket events, routed to their editors. */
+  const ensureListeners = () =>
+    (listening ??= Promise.all([
+      listen<{ requestId: string; text: string }>("http-stream", (e) => {
+        const key = keyWhere((ed) => ed.inflight === e.payload.requestId);
+        if (key) patch(key, { stream: get().editors[key].stream + e.payload.text });
+      }),
+      listen<WsEvent>("ws-event", (e) => {
+        const ev = e.payload;
+        const key = keyWhere((ed) => ed.ws?.connectionId === ev.connectionId);
+        if (!key) return;
+        switch (ev.kind) {
+          case "message":
+            log(key, { dir: "in", text: ev.text ?? "", binary: ev.binary ?? undefined, truncated: ev.truncated, at: ev.at });
+            break;
+          case "sent":
+            log(key, { dir: "out", text: ev.text ?? "", truncated: ev.truncated, at: ev.at });
+            break;
+          case "error":
+            log(key, { dir: "error", text: ev.reason ?? "Connection error", at: ev.at });
+            break;
+          case "closed":
+            log(
+              key,
+              { dir: "info", text: `Disconnected${ev.code ? ` (${ev.code}${ev.reason ? ` ${ev.reason}` : ""})` : ""}`, at: ev.at },
+              { status: "closed", connectionId: null },
+            );
+            break;
+        }
+      }),
+    ]).then(() => undefined));
 
   return {
     editors: {},
@@ -137,7 +211,9 @@ export const useEditors = create<EditorsState>((set, get) => {
       if (!editor || editor.status !== "ready" || editor.inflight) return;
       const requestId = newId();
       const { name, method, url, headers, body, settings, variables, auth, scripts } = editor.draft;
-      patch(key, { inflight: requestId, responseError: null, importNotes: null });
+      patch(key, { inflight: requestId, responseError: null, importNotes: null, stream: "" });
+      await ensureListeners();
+      if (get().editors[key]?.inflight !== requestId) return; // cancelled meanwhile
       try {
         const out = await ipc.sendRequest(ctx.workspacePath, contextFor(editor, ctx), {
           requestId,
@@ -189,14 +265,79 @@ export const useEditors = create<EditorsState>((set, get) => {
     },
 
     cancel: (key) => {
-      const requestId = get().editors[key]?.inflight;
+      const editor = get().editors[key];
+      const requestId = editor?.inflight;
       if (!requestId) return;
+      // Stopping an event stream returns what was received; wait for it.
+      if (editor.stream) {
+        void ipc.cancelRequest(requestId).catch(() => {});
+        return;
+      }
       patch(key, { inflight: null, responseError: { kind: "cancelled", message: "Request cancelled." } });
       void ipc.cancelRequest(requestId).catch(() => {});
     },
 
+    connect: async (key, ctx) => {
+      const editor = get().editors[key];
+      if (!editor || editor.status !== "ready" || editor.ws?.status === "open" || editor.ws?.status === "connecting") return;
+      await ensureListeners();
+      const { name, method, url, headers, body, settings, variables, auth, scripts } = editor.draft;
+      const previous = editor.ws?.log ?? [];
+      patch(key, { ws: { status: "connecting", connectionId: null, url: null, protocol: null, log: previous } });
+      try {
+        const opened = await ipc.ws.connect(ctx.workspacePath, contextFor(editor, ctx), {
+          requestId: newId(),
+          name,
+          method,
+          url,
+          headers,
+          body,
+          settings,
+          variables,
+          auth,
+          scripts,
+        });
+        if (!get().editors[key]) {
+          void ipc.ws.close(opened.connectionId);
+          return;
+        }
+        log(
+          key,
+          { dir: "info", text: `Connected to ${opened.url}${opened.protocol ? ` (subprotocol ${opened.protocol})` : ""}`, at: Date.now() },
+          { status: "open", connectionId: opened.connectionId, url: opened.url, protocol: opened.protocol },
+        );
+      } catch (err) {
+        log(key, { dir: "error", text: toAppError(err).message, at: Date.now() }, { status: "closed", connectionId: null });
+      }
+      void get().inspect(key, ctx);
+    },
+
+    sendMessage: async (key) => {
+      const editor = get().editors[key];
+      const id = editor?.ws?.connectionId;
+      if (!editor || !id) return;
+      const b = editor.draft.body;
+      const text = b.type === "json" || b.type === "text" || b.type === "xml" ? b.text : "";
+      try {
+        await ipc.ws.send(id, text);
+      } catch (err) {
+        log(key, { dir: "error", text: toAppError(err).message, at: Date.now() });
+      }
+    },
+
+    disconnect: (key) => {
+      const id = get().editors[key]?.ws?.connectionId;
+      if (id) void ipc.ws.close(id).catch(() => {});
+    },
+
+    clearLog: (key) => {
+      const ws = get().editors[key]?.ws;
+      if (ws) patch(key, { ws: { ...ws, log: [] } });
+    },
+
     remove: (key) => {
       get().cancel(key);
+      get().disconnect(key);
       set((s) => {
         const { [key]: _removed, ...rest } = s.editors;
         return { editors: rest };
@@ -233,7 +374,10 @@ export const useEditors = create<EditorsState>((set, get) => {
     },
 
     reset: () => {
-      for (const key of Object.keys(get().editors)) get().cancel(key);
+      for (const key of Object.keys(get().editors)) {
+        get().cancel(key);
+        get().disconnect(key);
+      }
       set({ editors: {} });
     },
   };

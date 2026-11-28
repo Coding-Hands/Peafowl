@@ -22,7 +22,14 @@ export interface Settings {
   gitHosts: GitHost[];
   /** Workspaces whose scripts may run. */
   trustedWorkspaces: string[];
+  /** Don't check for updates at startup. */
+  skipUpdateChecks: boolean;
 }
+
+export type UpdateCheck =
+  | { status: "unavailable"; reason: string }
+  | { status: "upToDate"; currentVersion: string }
+  | { status: "available"; currentVersion: string; version: string; notes: string | null; date: string | null };
 
 export interface GitHost {
   host: string;
@@ -98,6 +105,7 @@ export interface SettingsPatch {
   theme?: Theme;
   panelLayout?: { groupId: string; layout: PanelLayout };
   selectedEnvironment?: { workspacePath: string; environmentPath: string | null };
+  skipUpdateChecks?: boolean;
 }
 
 export type NodeKind = "collection" | "folder" | "request";
@@ -303,6 +311,8 @@ export type Body =
   | { type: "json"; text: string }
   | { type: "text"; text: string }
   | { type: "xml"; text: string }
+  /** Sent as JSON { query, variables }; `variables` is JSON text (may be empty). */
+  | { type: "graphql"; query: string; variables: string }
   | { type: "formUrlEncoded"; fields: KeyValue[] }
   | { type: "multipart"; fields: MultipartField[] }
   | { type: "binary"; file: string | null };
@@ -316,10 +326,14 @@ export interface RequestSettings {
   verifyTls?: boolean;
 }
 
+/** What a request opens. */
+export type Protocol = "http" | "websocket";
+
 export interface RequestDoc {
   id: string | null;
   name: string;
   description: string;
+  protocol: Protocol;
   method: string;
   url: string;
   headers: KeyValue[];
@@ -400,6 +414,30 @@ export interface HttpResponse {
   url: string;
   redirected: boolean;
   requestUrl: string;
+  /** An event stream received incrementally (possibly stopped). */
+  streamed: boolean;
+}
+
+// --- WebSocket (src-tauri/src/ws.rs) ------------------------------------------------
+
+export interface WsEvent {
+  connectionId: string;
+  kind: "message" | "sent" | "closed" | "error";
+  text: string | null;
+  /** Size of a binary message. */
+  binary: number | null;
+  truncated: boolean;
+  code: number | null;
+  reason: string | null;
+  /** Unix time in ms. */
+  at: number;
+}
+
+export interface WsOpened {
+  connectionId: string;
+  url: string;
+  protocol: string | null;
+  headers: ResponseHeader[];
 }
 
 // --- Scripts and the runner (src-tauri/src/scripting, exec.rs, runner.rs) -----------

@@ -3,10 +3,13 @@
 // File and network reads are requested from the main thread, which performs
 // them through the app's restricted Rust commands.
 
+import { exportOpenApi, specDiff, type DiffInput, type ExportInput } from "./tasks";
 import { loadSpec, type LoadInput, type RefReader } from "./load";
 
 type Incoming =
   | { type: "load"; id: number; input: LoadInput }
+  | { type: "diff"; id: number; input: DiffInput }
+  | { type: "export"; id: number; input: ExportInput }
   | { type: "refResult"; reqId: number; ok: true; text: string }
   | { type: "refResult"; reqId: number; ok: false; error: string };
 
@@ -30,11 +33,15 @@ self.onmessage = async (event: MessageEvent<Incoming>) => {
     else p.reject(new Error(msg.error));
     return;
   }
+  const fail = (err: unknown) => ({ status: "error" as const, message: err instanceof Error ? err.message : String(err) });
   if (msg.type === "load") {
-    const output = await loadSpec(msg.input, readRef).catch((err: unknown) => ({
-      status: "error" as const,
-      message: err instanceof Error ? err.message : String(err),
-    }));
+    const output = await loadSpec(msg.input, readRef).catch(fail);
+    self.postMessage({ type: "done", id: msg.id, output });
+  } else if (msg.type === "diff") {
+    const output = await specDiff(msg.input, readRef).catch(fail);
+    self.postMessage({ type: "done", id: msg.id, output });
+  } else if (msg.type === "export") {
+    const output = await exportOpenApi(msg.input).catch(fail);
     self.postMessage({ type: "done", id: msg.id, output });
   }
 };

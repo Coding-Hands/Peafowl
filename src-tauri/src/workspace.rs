@@ -67,6 +67,7 @@ struct ItemIn {
     order: Option<i64>,
     method: Option<String>,
     url: Option<String>,
+    protocol: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -307,7 +308,12 @@ impl Loader {
             name: non_empty(item.name).unwrap_or_else(|| stem.to_string()),
             path: self.rel(path),
             order: item.order,
-            method: item.method.map(|m| m.to_ascii_uppercase()),
+            // WebSocket requests show as "WS" in the tree.
+            method: if item.protocol.as_deref() == Some("websocket") {
+                Some("WS".into())
+            } else {
+                item.method.map(|m| m.to_ascii_uppercase())
+            },
             url: item.url,
             children: Vec::new(),
         }

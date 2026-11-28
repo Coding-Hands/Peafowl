@@ -34,6 +34,27 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "publisher": "CHAPI Client contributors",
+    "copyright": "Copyright © 2026 CHAPI Client contributors",
+    "category": "DeveloperTool",
+    "shortDescription": "Open-source, local-first, Git-powered API client",
+    "longDescription": "An open-source desktop API client. Collections are plain files designed to live in Git, so teams collaborate with the Git hosting they already use. No account or server is required.",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "10.15"
+    },
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    }
   }
 }

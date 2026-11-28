@@ -17,15 +17,18 @@ import { useEditors, type Editor } from "../store/editors";
 import { CodeEditor } from "./CodeEditor";
 import { ConsoleList, TestCount, TestList, allLogs, allTests } from "./ScriptResults";
 import { TrustBanner } from "./ScriptsEditor";
+import { EventList, LiveStream, WsPanel } from "./StreamViews";
 import { Button, Kbd } from "./ui";
 
-type Section = "body" | "headers" | "cookies" | "tests" | "console";
+type Section = "body" | "events" | "headers" | "cookies" | "tests" | "console";
 
 export function ResponseViewer({ tabKey, editor }: { tabKey: string; editor: Editor }) {
   const cancel = useEditors((s) => s.cancel);
   // The last send skipped scripts, and the workspace still isn't trusted.
   const skipped = useApp((s) => editor.scriptsSkipped && !selectTrusted(s));
 
+  if (editor.draft.protocol === "websocket") return <WsPanel tabKey={tabKey} editor={editor} />;
+  if (editor.inflight && editor.stream) return <LiveStream tabKey={tabKey} editor={editor} />;
   if (editor.inflight) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 text-muted" role="status">
@@ -117,7 +120,8 @@ const TONE_CLASSES: Record<StatusTone, string> = {
 };
 
 function ResponseView({ response, editor, skipped }: { response: HttpResponse; editor: Editor; skipped: boolean }) {
-  const [section, setSection] = useState<Section>("body");
+  const isStream = response.streamed || (response.contentType ?? "").toLowerCase().startsWith("text/event-stream");
+  const [section, setSection] = useState<Section>(isStream ? "events" : "body");
   const tests = allTests(editor.preScript, editor.postScript);
   const logs = allLogs(editor.preScript, editor.postScript);
   const postError = editor.postScript?.error ?? null;
@@ -130,6 +134,7 @@ function ResponseView({ response, editor, skipped }: { response: HttpResponse; e
     [response],
   );
   const sections: { id: Section; label: string; count?: number }[] = [
+    ...(isStream ? [{ id: "events" as const, label: "Events" }] : []),
     { id: "body", label: "Body" },
     { id: "headers", label: "Headers", count: response.headers.length },
     { id: "cookies", label: "Cookies", count: cookies.length },
@@ -153,6 +158,7 @@ function ResponseView({ response, editor, skipped }: { response: HttpResponse; e
           <span className="text-muted">Size</span> {formatBytes(response.size)}
         </span>
         <span className="text-muted">{response.httpVersion}</span>
+        {response.streamed && <span className="text-muted">Event stream (stopped or ended)</span>}
         {response.redirected && (
           <span className="selectable min-w-0 truncate text-muted" title={response.url}>
             Redirected to {response.url}
@@ -189,6 +195,7 @@ function ResponseView({ response, editor, skipped }: { response: HttpResponse; e
       )}
       <div role="tabpanel" className="min-h-0 flex-1 overflow-auto">
         {section === "body" && <BodyView response={response} />}
+        {section === "events" && <EventList text={response.body.kind === "text" ? response.body.text : ""} />}
         {section === "tests" && <TestList tests={tests} empty="The post-response script ran no tests." />}
         {section === "console" && <ConsoleList logs={logs} />}
         {section === "headers" && (
