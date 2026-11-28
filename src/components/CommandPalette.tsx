@@ -1,6 +1,20 @@
 import { Command } from "cmdk";
 import { useMemo, type ReactNode } from "react";
-import { FileText, FolderOpen, FolderPlus, Monitor, Moon, RefreshCw, Settings, Sun, X } from "lucide-react";
+import {
+  Code2,
+  FileText,
+  FolderOpen,
+  FolderPlus,
+  Monitor,
+  Moon,
+  Plus,
+  RefreshCw,
+  Save,
+  Send,
+  Settings,
+  Sun,
+  X,
+} from "lucide-react";
 import { selectRecent, useApp } from "../store/app";
 import type { TreeNode } from "../lib/types";
 import { methodClass, methodLabel, shortcutLabel } from "../lib/utils";
@@ -18,6 +32,7 @@ export function CommandPalette() {
   const setOpen = useApp((s) => s.setPaletteOpen);
   const workspace = useApp((s) => s.workspace);
   const recent = useApp(selectRecent);
+  const activeTab = useApp((s) => s.activeTab);
   const actions = useApp.getState();
 
   const requests = useMemo(
@@ -63,6 +78,27 @@ export function CommandPalette() {
                 {node.name}
               </Item>
             ))}
+          </Command.Group>
+        )}
+
+        {workspace && (
+          <Command.Group heading="Request" className={groupClass}>
+            <Item icon={<Plus className="size-4" />} onSelect={run(actions.newScratchRequest)} hint={shortcutLabel("Mod+N")}>
+              New request
+            </Item>
+            {activeTab && (
+              <>
+                <Item icon={<Send className="size-4" />} onSelect={run(actions.sendActive)} hint={shortcutLabel("Mod+Enter")}>
+                  Send request
+                </Item>
+                <Item icon={<Save className="size-4" />} onSelect={run(actions.saveActive)} hint={shortcutLabel("Mod+S")}>
+                  Save request
+                </Item>
+                <Item icon={<Code2 className="size-4" />} onSelect={run(() => actions.setSnippetOpen(true))}>
+                  Generate code (cURL, fetch, Python)…
+                </Item>
+              </>
+            )}
           </Command.Group>
         )}
 

@@ -33,6 +33,33 @@ pub enum AppError {
 
     #[error("{0}")]
     InvalidInput(String),
+
+    #[error(
+        "Unresolved variables: {}. Environments and variables arrive in milestone M3; for now, replace them with literal values.",
+        .0.iter().map(|v| format!("{{{{{v}}}}}")).collect::<Vec<_>>().join(", ")
+    )]
+    UnresolvedVariables(Vec<String>),
+
+    #[error("{0}")]
+    Timeout(String),
+
+    #[error("Could not connect: {0}")]
+    Connection(String),
+
+    #[error("TLS/certificate error: {0}")]
+    Tls(String),
+
+    #[error("Request cancelled.")]
+    Cancelled,
+
+    #[error("The response is larger than the {0} MB limit and was not loaded.")]
+    ResponseTooLarge(u64),
+
+    #[error("{0}")]
+    Http(String),
+
+    #[error("{0}")]
+    NotFound(String),
 }
 
 impl AppError {
@@ -45,6 +72,14 @@ impl AppError {
             AppError::AlreadyAWorkspace(_) => "alreadyAWorkspace",
             AppError::UnsupportedFormatVersion { .. } => "unsupportedFormatVersion",
             AppError::InvalidInput(_) => "invalidInput",
+            AppError::UnresolvedVariables(_) => "unresolvedVariables",
+            AppError::Timeout(_) => "timeout",
+            AppError::Connection(_) => "connection",
+            AppError::Tls(_) => "tls",
+            AppError::Cancelled => "cancelled",
+            AppError::ResponseTooLarge(_) => "responseTooLarge",
+            AppError::Http(_) => "http",
+            AppError::NotFound(_) => "notFound",
         }
     }
 }

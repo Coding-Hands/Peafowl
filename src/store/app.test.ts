@@ -8,15 +8,24 @@ const ipcMock = vi.hoisted(() => ({
   openWorkspace: vi.fn(),
   initWorkspace: vi.fn(),
   reloadWorkspace: vi.fn(),
+  readRequest: vi.fn(),
+  saveRequest: vi.fn(),
+  sendRequest: vi.fn(),
+  cancelRequest: vi.fn(),
+  saveResponseBody: vi.fn(),
 }));
+const confirmMock = vi.hoisted(() => vi.fn());
 
 vi.mock("../lib/ipc", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/ipc")>()),
   ipc: ipcMock,
   pickFolder: vi.fn(),
+  confirmDialog: confirmMock,
 }));
 
 const { useApp } = await import("./app");
+const { useEditors } = await import("./editors");
+const { emptyRequest } = await import("../lib/http");
 
 const settings: Settings = { theme: "system", recentWorkspaces: [], panelLayouts: {} };
 
@@ -55,6 +64,8 @@ const opened = (ws: Workspace): OpenedWorkspace => ({ workspace: ws, settings })
 
 beforeEach(() => {
   vi.resetAllMocks();
+  ipcMock.cancelRequest.mockResolvedValue(true);
+  useEditors.setState({ editors: {} });
   useApp.setState({
     settings,
     workspace: null,
@@ -63,6 +74,122 @@ beforeEach(() => {
     tabs: [],
     activeTab: null,
     expanded: {},
+    pendingClose: null,
+  });
+});
+
+const ONE = "collections/A/one.request.json";
+const doc = (url = "https://x") => ({ ...emptyRequest(), id: "r1", name: "one", url });
+
+/** Opens ONE in a tab with its editor loaded, optionally with an unsaved edit. */
+async function openOne({ dirty = false } = {}) {
+  useApp.setState({ workspace: workspace() });
+  ipcMock.readRequest.mockResolvedValue(doc());
+  useApp.getState().openRequest(ONE);
+  await useEditors.getState().openFile(ONE, "/ws", ONE);
+  if (dirty) useEditors.getState().update(ONE, (d) => ({ ...d, url: "https://changed" }));
+}
+
+describe("unsaved changes", () => {
+  it("asks before closing a dirty tab, and closes clean tabs directly", async () => {
+    await openOne({ dirty: true });
+    useApp.getState().closeTab(ONE);
+    expect(useApp.getState().pendingClose).toBe(ONE);
+    expect(useApp.getState().tabs).toHaveLength(1);
+
+    await useApp.getState().resolvePendingClose("cancel");
+    expect(useApp.getState().tabs).toHaveLength(1);
+
+    await useApp.getState().resolvePendingClose("cancel");
+    useApp.getState().closeTab(ONE);
+    await useApp.getState().resolvePendingClose("discard");
+    expect(useApp.getState().tabs).toHaveLength(0);
+    expect(useEditors.getState().editors[ONE]).toBeUndefined();
+  });
+
+  it("saves then closes, but keeps the tab if saving fails", async () => {
+    await openOne({ dirty: true });
+    ipcMock.saveRequest.mockRejectedValueOnce({ kind: "io", message: "disk full" });
+    useApp.getState().closeTab(ONE);
+    await useApp.getState().resolvePendingClose("save");
+    expect(useApp.getState().tabs).toHaveLength(1);
+    expect(useEditors.getState().editors[ONE].saveError?.message).toBe("disk full");
+
+    ipcMock.saveRequest.mockResolvedValueOnce(doc("https://changed"));
+    useApp.getState().closeTab(ONE);
+    await useApp.getState().resolvePendingClose("save");
+    expect(ipcMock.saveRequest).toHaveBeenLastCalledWith("/ws", ONE, expect.objectContaining({ url: "https://changed" }));
+    expect(useApp.getState().tabs).toHaveLength(0);
+  });
+
+  it("asks before switching workspaces with unsaved changes", async () => {
+    await openOne({ dirty: true });
+    confirmMock.mockResolvedValueOnce(false);
+    await useApp.getState().openWorkspaceAt("/other");
+    expect(ipcMock.openWorkspace).not.toHaveBeenCalled();
+    expect(useApp.getState().workspace?.path).toBe("/ws");
+
+    confirmMock.mockResolvedValueOnce(true);
+    ipcMock.openWorkspace.mockResolvedValue(opened(workspace("/other")));
+    await useApp.getState().openWorkspaceAt("/other");
+    expect(useApp.getState().workspace?.path).toBe("/other");
+    expect(useEditors.getState().editors).toEqual({});
+  });
+
+  it("does not ask when nothing is dirty", async () => {
+    await openOne();
+    ipcMock.openWorkspace.mockResolvedValue(opened(workspace("/other")));
+    await useApp.getState().openWorkspaceAt("/other");
+    expect(confirmMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps dirty and scratch tabs when their files disappear on reload", async () => {
+    await openOne({ dirty: true });
+    useApp.getState().newScratchRequest();
+    ipcMock.reloadWorkspace.mockResolvedValue(workspace("/ws", []));
+    await useApp.getState().reloadWorkspace();
+    expect(useApp.getState().tabs).toHaveLength(2);
+  });
+});
+
+describe("editor sending", () => {
+  it("shows the response of the latest send only", async () => {
+    await openOne();
+    let resolveFirst: (v: unknown) => void = () => {};
+    ipcMock.sendRequest.mockReturnValueOnce(new Promise((r) => (resolveFirst = r)));
+    const first = useEditors.getState().send(ONE);
+    expect(useEditors.getState().editors[ONE].inflight).not.toBeNull();
+
+    // Cancelling marks the request cancelled at once; a late result is ignored.
+    useEditors.getState().cancel(ONE);
+    expect(ipcMock.cancelRequest).toHaveBeenCalled();
+    resolveFirst({ status: 200 });
+    await first;
+    const editor = useEditors.getState().editors[ONE];
+    expect(editor.inflight).toBeNull();
+    expect(editor.response).toBeNull();
+    expect(editor.responseError?.kind).toBe("cancelled");
+  });
+
+  it("sends the draft and stores the response", async () => {
+    await openOne({ dirty: true });
+    ipcMock.sendRequest.mockResolvedValue({ status: 201 });
+    await useEditors.getState().send(ONE);
+    expect(ipcMock.sendRequest).toHaveBeenCalledWith(expect.objectContaining({ url: "https://changed", method: "GET" }));
+    expect(useEditors.getState().editors[ONE].response).toEqual({ status: 201 });
+  });
+
+  it("keeps edits made while a save is in progress", async () => {
+    await openOne({ dirty: true });
+    let finish: (v: unknown) => void = () => {};
+    ipcMock.saveRequest.mockReturnValueOnce(new Promise((r) => (finish = r)));
+    const saving = useEditors.getState().save(ONE, "/ws");
+    useEditors.getState().update(ONE, (d) => ({ ...d, url: "https://newer" }));
+    finish(doc("https://changed"));
+    await saving;
+    const editor = useEditors.getState().editors[ONE];
+    expect(editor.draft.url).toBe("https://newer");
+    expect(editor.saved.url).toBe("https://changed");
   });
 });
 
@@ -103,7 +230,7 @@ describe("opening workspaces", () => {
   });
 
   it("resets tabs when switching to a different workspace", async () => {
-    useApp.setState({ workspace: workspace("/old"), tabs: [{ path: "x" }], activeTab: "x" });
+    useApp.setState({ workspace: workspace("/old"), tabs: [{ key: "x", filePath: "x" }], activeTab: "x" });
     ipcMock.openWorkspace.mockResolvedValue(opened(workspace("/new")));
     await useApp.getState().openWorkspaceAt("/new");
     expect(useApp.getState().tabs).toEqual([]);
@@ -144,7 +271,7 @@ describe("tabs", () => {
     await useApp.getState().reloadWorkspace();
 
     const s = useApp.getState();
-    expect(s.tabs.map((t) => t.path)).toEqual(["collections/A/one.request.json"]);
+    expect(s.tabs.map((t) => t.key)).toEqual(["collections/A/one.request.json"]);
     expect(s.activeTab).toBe("collections/A/one.request.json");
   });
 });

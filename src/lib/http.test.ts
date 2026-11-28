@@ -1,0 +1,134 @@
+import { describe, expect, it } from "vitest";
+import {
+  changeBodyType,
+  emptyRequest,
+  formatBytes,
+  formatJson,
+  joinUrl,
+  languageFor,
+  parseSetCookie,
+  splitUrl,
+  statusTone,
+  variablesIn,
+} from "./http";
+
+describe("splitUrl / joinUrl", () => {
+  it("round-trips URLs exactly, including variables and encoding", () => {
+    for (const url of [
+      "{{base_url}}/orders?status=open&tag=a%20b#top",
+      "https://x/a?flag&empty=&k=v",
+      "https://x/path",
+      "",
+    ]) {
+      expect(joinUrl(splitUrl(url))).toBe(url.replace("empty=&", "empty&"));
+    }
+  });
+
+  it("parses params without decoding", () => {
+    expect(splitUrl("https://x/?q={{term}}&a=1%2B1").params).toEqual([
+      { key: "q", value: "{{term}}" },
+      { key: "a", value: "1%2B1" },
+    ]);
+  });
+
+  it("rebuilds after edits and drops empty rows", () => {
+    const parts = splitUrl("https://x/a?one=1#frag");
+    parts.params = [...parts.params, { key: "two", value: "2" }, { key: "", value: "" }];
+    expect(joinUrl(parts)).toBe("https://x/a?one=1&two=2#frag");
+    expect(joinUrl({ ...parts, params: [] })).toBe("https://x/a#frag");
+  });
+});
+
+describe("formatJson", () => {
+  it("preserves big numbers, decimals and escapes exactly", () => {
+    const text = '{"id":12345678901234567890123,"p":0.10000000000000000555,"s":"caf\\u00e9 \\"q\\""}';
+    expect(formatJson(text)).toBe(
+      '{\n  "id": 12345678901234567890123,\n  "p": 0.10000000000000000555,\n  "s": "caf\\u00e9 \\"q\\""\n}',
+    );
+  });
+
+  it("handles nesting, empty containers and brackets inside strings", () => {
+    expect(formatJson('[ {"a":[], "b":{} , "c":"[x,{y}]"} ]')).toBe(
+      '[\n  {\n    "a": [],\n    "b": {},\n    "c": "[x,{y}]"\n  }\n]',
+    );
+  });
+
+  it("returns null for invalid JSON", () => {
+    expect(formatJson("{ nope")).toBeNull();
+  });
+});
+
+describe("changeBodyType", () => {
+  it("keeps text between text-based types", () => {
+    expect(changeBodyType({ type: "json", text: "{}" }, "xml")).toEqual({ type: "xml", text: "{}" });
+  });
+
+  it("carries fields between form types, dropping files for url-encoded", () => {
+    expect(
+      changeBodyType(
+        {
+          type: "multipart",
+          fields: [
+            { key: "a", value: "1" },
+            { key: "f", value: "/x", type: "file" },
+          ],
+        },
+        "formUrlEncoded",
+      ),
+    ).toEqual({ type: "formUrlEncoded", fields: [{ key: "a", value: "1" }] });
+  });
+});
+
+describe("variablesIn", () => {
+  it("finds variables in enabled parts only", () => {
+    const doc = {
+      ...emptyRequest(),
+      url: "{{base_url}}/x/{{ id }}",
+      headers: [
+        { key: "Authorization", value: "Bearer {{token}}" },
+        { key: "X-Off", value: "{{off}}", enabled: false },
+      ],
+      body: { type: "json" as const, text: '{"a":"{{base_url}}"}' },
+    };
+    expect(variablesIn(doc).sort()).toEqual(["base_url", "id", "token"]);
+  });
+});
+
+describe("languageFor", () => {
+  it("uses content type first, then sniffs", () => {
+    expect(languageFor("application/problem+json", "")).toBe("json");
+    expect(languageFor("text/html; charset=utf-8", "")).toBe("html");
+    expect(languageFor("application/atom+xml", "")).toBe("xml");
+    expect(languageFor(null, ' {"a":1}')).toBe("json");
+    expect(languageFor(null, "<a/>")).toBe("xml");
+    expect(languageFor("text/plain", "{}")).toBe("text");
+  });
+});
+
+describe("parseSetCookie", () => {
+  it("parses attributes", () => {
+    expect(parseSetCookie("sid=abc=1; Path=/; Domain=example.com; Max-Age=60; Secure; HttpOnly; SameSite=Lax")).toEqual({
+      name: "sid",
+      value: "abc=1",
+      path: "/",
+      domain: "example.com",
+      maxAge: "60",
+      sameSite: "Lax",
+      secure: true,
+      httpOnly: true,
+    });
+    expect(parseSetCookie("garbage")).toBeNull();
+  });
+});
+
+describe("formatting", () => {
+  it("formats sizes and status tones", () => {
+    expect(formatBytes(512)).toBe("512 B");
+    expect(formatBytes(1536)).toBe("1.5 KB");
+    expect(formatBytes(50 * 1024 * 1024)).toBe("50 MB");
+    expect(statusTone(204)).toBe("success");
+    expect(statusTone(302)).toBe("redirect");
+    expect(statusTone(404)).toBe("client");
+    expect(statusTone(503)).toBe("server");
+  });
+});

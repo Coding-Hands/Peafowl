@@ -1,8 +1,10 @@
 import { useEffect } from "react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { useApp } from "./store/app";
-import { useGlobalShortcuts, useThemeClass } from "./hooks";
+import { useCloseGuard, useGlobalShortcuts, useThemeClass } from "./hooks";
+import { CloseTabDialog } from "./components/CloseTabDialog";
 import { CollectionTree } from "./components/CollectionTree";
+import { SnippetDialog } from "./components/SnippetDialog";
 import { CommandPalette } from "./components/CommandPalette";
 import { ErrorBanner } from "./components/ErrorBanner";
 import { InitWorkspaceDialog } from "./components/InitWorkspaceDialog";
@@ -20,6 +22,7 @@ export default function App() {
 
   useThemeClass();
   useGlobalShortcuts();
+  useCloseGuard();
 
   useEffect(() => {
     void loadSettings();
@@ -36,6 +39,8 @@ export default function App() {
       <CommandPalette />
       <SettingsDialog />
       <InitWorkspaceDialog />
+      <SnippetDialog />
+      <CloseTabDialog />
     </div>
   );
 }

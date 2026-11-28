@@ -9,6 +9,10 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(() => ({
   plugins: [react(), tailwindcss()],
 
+  // The bundle is loaded from local disk by the desktop app, so download size
+  // matters far less than on the web; CodeMirror alone exceeds Vite's 500 kB default.
+  build: { chunkSizeWarningLimit: 2000 },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

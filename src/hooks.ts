@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { useApp } from "./store/app";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { confirmDiscardAll, useApp } from "./store/app";
 import { resolveTheme } from "./lib/utils";
 
 const DARK_QUERY = "(prefers-color-scheme: dark)";
@@ -28,9 +29,10 @@ function modalOpen(): boolean {
 
 /**
  * Global shortcuts. "Mod" is Ctrl on Windows/Linux and Cmd on macOS.
- *   Mod+K  command palette     Mod+,  settings
- *   Mod+O  open workspace      Mod+R  reload workspace
- *   Mod+W  close tab
+ *   Mod+K      command palette     Mod+,  settings
+ *   Mod+O      open workspace      Mod+R  reload workspace
+ *   Mod+N      new request         Mod+W  close tab
+ *   Mod+Enter  send request        Mod+S  save request
  */
 export function useGlobalShortcuts() {
   useEffect(() => {
@@ -44,6 +46,8 @@ export function useGlobalShortcuts() {
         if (!modalOpen()) s.setPaletteOpen(!s.paletteOpen);
         return;
       }
+      // Always stop the webview's own Ctrl+N (new window) and Ctrl+R (reload).
+      if (key === "n" || key === "r") e.preventDefault();
       if (s.paletteOpen || modalOpen()) return;
 
       switch (key) {
@@ -56,17 +60,47 @@ export function useGlobalShortcuts() {
           void s.openWorkspaceWithPicker();
           break;
         case "r":
-          // Also stops the webview from reloading the whole app.
-          e.preventDefault();
           void s.reloadWorkspace();
           break;
         case "w":
           e.preventDefault();
           if (s.activeTab) s.closeTab(s.activeTab);
           break;
+        case "n":
+          if (s.workspace) s.newScratchRequest();
+          break;
+        case "s":
+          e.preventDefault();
+          void s.saveActive();
+          break;
+        case "enter":
+          e.preventDefault();
+          s.sendActive();
+          break;
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+}
+
+/** Asks before the window closes if any request has unsaved changes. */
+export function useCloseGuard() {
+  useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return; // tests and plain browsers
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    void getCurrentWindow()
+      .onCloseRequested(async (event) => {
+        if (!(await confirmDiscardAll("Quit"))) event.preventDefault();
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, []);
 }

@@ -1,0 +1,412 @@
+import { useState } from "react";
+import { Code2, FileUp, Loader2, Save, Send, Square, TriangleExclamationPoint, X } from "lucide-react";
+import {
+  COMMON_METHODS,
+  DEFAULT_TIMEOUT_MS,
+  changeBodyType,
+  defaultContentType,
+  formatJson,
+  hasHeader,
+  joinUrl,
+  splitUrl,
+  variablesIn,
+} from "../lib/http";
+import { pickFile } from "../lib/ipc";
+import type { Body, BodyType, RequestDoc, RequestSettings } from "../lib/types";
+import { cn, methodClass, shortcutLabel } from "../lib/utils";
+import { useApp } from "../store/app";
+import { isDirty, useEditors, type Editor } from "../store/editors";
+import { CodeEditor } from "./CodeEditor";
+import { KeyValueTable } from "./KeyValueTable";
+import { Button, IconButton } from "./ui";
+
+type Section = "params" | "headers" | "body" | "settings";
+
+export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Editor }) {
+  const update = useEditors((s) => s.update);
+  const [section, setSection] = useState<Section>("params");
+  const draft = editor.draft;
+  const set = (recipe: (d: RequestDoc) => RequestDoc) => update(tabKey, recipe);
+
+  const params = splitUrl(draft.url).params;
+  const enabledHeaders = draft.headers.filter((h) => h.enabled !== false && h.key).length;
+  const settingsChanged = Object.keys(draft.settings).length > 0;
+  const sections: { id: Section; label: string; badge?: string }[] = [
+    { id: "params", label: "Params", badge: params.length ? String(params.length) : undefined },
+    { id: "headers", label: "Headers", badge: enabledHeaders ? String(enabledHeaders) : undefined },
+    { id: "body", label: "Body", badge: draft.body.type === "none" ? undefined : BODY_LABELS[draft.body.type] },
+    { id: "settings", label: "Settings", badge: settingsChanged ? "•" : undefined },
+  ];
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <RequestBar tabKey={tabKey} editor={editor} />
+      <Notices editor={editor} />
+      <div role="tablist" aria-label="Request sections" className="flex shrink-0 gap-1 border-b border-line px-3">
+        {sections.map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            role="tab"
+            aria-selected={section === s.id}
+            onClick={() => setSection(s.id)}
+            className={cn(
+              "-mb-px flex items-center gap-1.5 border-b-2 px-2 py-2",
+              section === s.id ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg",
+            )}
+          >
+            {s.label}
+            {s.badge && <span className="rounded bg-hover px-1 text-[10px] text-muted">{s.badge}</span>}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel" className="min-h-0 flex-1 overflow-auto">
+        {section === "params" && (
+          <div className="p-3">
+            <KeyValueTable
+              label="Query parameters"
+              rows={params}
+              allowDisable={false}
+              onChange={(rows) => set((d) => ({ ...d, url: joinUrl({ ...splitUrl(d.url), params: rows }) }))}
+            />
+            <p className="mt-2 text-xs text-muted">
+              Parameters are part of the URL and are written exactly as shown (encode special characters yourself).
+            </p>
+          </div>
+        )}
+        {section === "headers" && (
+          <div className="p-3">
+            <KeyValueTable
+              label="Headers"
+              rows={draft.headers}
+              keyPlaceholder="Header"
+              onChange={(headers) => set((d) => ({ ...d, headers }))}
+            />
+            <AutoHeaders doc={draft} />
+          </div>
+        )}
+        {section === "body" && <BodyEditor body={draft.body} onChange={(body) => set((d) => ({ ...d, body }))} />}
+        {section === "settings" && (
+          <SettingsEditor settings={draft.settings} onChange={(settings) => set((d) => ({ ...d, settings }))} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+const BODY_LABELS: Record<BodyType, string> = {
+  none: "None",
+  json: "JSON",
+  xml: "XML",
+  text: "Text",
+  formUrlEncoded: "Form",
+  multipart: "Multipart",
+  binary: "Binary",
+};
+
+function RequestBar({ tabKey, editor }: { tabKey: string; editor: Editor }) {
+  const update = useEditors((s) => s.update);
+  const send = useEditors((s) => s.send);
+  const cancel = useEditors((s) => s.cancel);
+  const saveActive = useApp((s) => s.saveActive);
+  const setSnippetOpen = useApp((s) => s.setSnippetOpen);
+  const { draft } = editor;
+  const sending = editor.inflight !== null;
+  const dirty = isDirty(editor);
+
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b border-line bg-surface px-3 py-2">
+      <input
+        list="http-methods"
+        value={draft.method}
+        aria-label="HTTP method"
+        spellCheck={false}
+        onChange={(e) => update(tabKey, (d) => ({ ...d, method: e.target.value.toUpperCase().replace(/\s/g, "") }))}
+        className={cn(
+          "h-8 w-24 rounded-md border border-line bg-app px-2 font-mono text-xs font-semibold outline-none focus:border-accent",
+          methodClass(draft.method),
+        )}
+      />
+      <datalist id="http-methods">
+        {COMMON_METHODS.map((m) => (
+          <option key={m} value={m} />
+        ))}
+      </datalist>
+      <input
+        value={draft.url}
+        aria-label="URL"
+        placeholder="https://api.example.com/resource"
+        spellCheck={false}
+        onChange={(e) => update(tabKey, (d) => ({ ...d, url: e.target.value }))}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
+            e.preventDefault();
+            void send(tabKey);
+          }
+        }}
+        className="h-8 min-w-0 flex-1 rounded-md border border-line bg-app px-2.5 font-mono text-[12.5px] outline-none focus:border-accent"
+      />
+      {sending ? (
+        <Button onClick={() => cancel(tabKey)} title="Cancel request">
+          <Square className="size-3.5" />
+          Cancel
+        </Button>
+      ) : (
+        <Button variant="primary" onClick={() => send(tabKey)} title={`Send (${shortcutLabel("Mod+Enter")})`}>
+          <Send className="size-3.5" />
+          Send
+        </Button>
+      )}
+      {editor.filePath && (
+        <Button
+          onClick={saveActive}
+          disabled={!dirty || editor.saving}
+          title={`Save to ${editor.filePath} (${shortcutLabel("Mod+S")})`}
+        >
+          {editor.saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
+          {dirty ? "Save" : "Saved"}
+        </Button>
+      )}
+      <IconButton label="Generate code" onClick={() => setSnippetOpen(true)} className="size-8">
+        <Code2 className="size-4" />
+      </IconButton>
+    </div>
+  );
+}
+
+function Notices({ editor }: { editor: Editor }) {
+  const vars = variablesIn(editor.draft);
+  const messages: string[] = [];
+  if (vars.length) {
+    messages.push(
+      `Uses ${vars.map((v) => `{{${v}}}`).join(", ")}. Environments arrive in M3; until then, sending fails while variables are unresolved.`,
+    );
+  }
+  if (!editor.filePath) messages.push("Scratch request: it is not saved to the workspace.");
+  if (editor.saveError) messages.push(`Could not save: ${editor.saveError.message}`);
+  if (!messages.length) return null;
+  return (
+    <div className="shrink-0 space-y-0.5 border-b border-line bg-surface px-3 py-1.5 text-xs">
+      {messages.map((m) => (
+        <p key={m} className={cn("flex items-start gap-1.5", m.startsWith("Could not") ? "text-danger" : "text-muted")}>
+          <TriangleExclamationPoint className="mt-px size-3.5 shrink-0" />
+          <span className="selectable">{m}</span>
+        </p>
+      ))}
+    </div>
+  );
+}
+
+function AutoHeaders({ doc }: { doc: RequestDoc }) {
+  const ct = defaultContentType(doc.body);
+  const auto: string[] = [];
+  if (!hasHeader(doc.headers, "user-agent")) auto.push("User-Agent: CHAPIClient/<version>");
+  if (ct && (doc.body.type === "multipart" || !hasHeader(doc.headers, "content-type"))) auto.push(`Content-Type: ${ct}`);
+  if (!auto.length) return null;
+  return (
+    <div className="mt-3 text-xs text-muted">
+      <p>Added automatically unless you set them:</p>
+      <ul className="mt-1 font-mono">
+        {auto.map((h) => (
+          <li key={h}>{h}</li>
+        ))}
+      </ul>
+      {doc.body.type === "multipart" && hasHeader(doc.headers, "content-type") && (
+        <p className="mt-1 text-warn">Your Content-Type header is ignored for multipart bodies (the boundary is generated).</p>
+      )}
+    </div>
+  );
+}
+
+function BodyEditor({ body, onChange }: { body: Body; onChange: (body: Body) => void }) {
+  const types = Object.keys(BODY_LABELS) as BodyType[];
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div role="radiogroup" aria-label="Body type" className="flex shrink-0 flex-wrap gap-1 px-3 pt-2.5 pb-2">
+        {types.map((type) => (
+          <button
+            key={type}
+            type="button"
+            role="radio"
+            aria-checked={body.type === type}
+            onClick={() => onChange(changeBodyType(body, type))}
+            className={cn(
+              "rounded-md border px-2 py-0.5 text-xs",
+              body.type === type ? "border-accent bg-accent/10 text-fg" : "border-line text-muted hover:bg-hover",
+            )}
+          >
+            {type === "formUrlEncoded" ? "Form URL-encoded" : BODY_LABELS[type]}
+          </button>
+        ))}
+      </div>
+      <div className="min-h-0 flex-1">
+        {body.type === "none" && <p className="px-3 text-muted">This request has no body.</p>}
+        {(body.type === "json" || body.type === "xml" || body.type === "text") && (
+          <TextBody body={body} onChange={onChange} />
+        )}
+        {body.type === "formUrlEncoded" && (
+          <div className="px-3">
+            <KeyValueTable label="Form fields" rows={body.fields} onChange={(fields) => onChange({ ...body, fields })} />
+          </div>
+        )}
+        {body.type === "multipart" && (
+          <div className="px-3">
+            <KeyValueTable
+              label="Multipart fields"
+              withFiles
+              rows={body.fields}
+              onChange={(fields) => onChange({ ...body, fields })}
+            />
+          </div>
+        )}
+        {body.type === "binary" && (
+          <div className="flex items-center gap-2 px-3">
+            <Button
+              onClick={async () => {
+                const file = await pickFile("Choose the request body file");
+                if (file) onChange({ type: "binary", file });
+              }}
+            >
+              <FileUp className="size-3.5" />
+              {body.file ? "Change file" : "Choose file"}
+            </Button>
+            {body.file && (
+              <>
+                <span className="selectable min-w-0 truncate font-mono text-xs">{body.file}</span>
+                <IconButton label="Clear file" onClick={() => onChange({ type: "binary", file: null })}>
+                  <X className="size-3.5" />
+                </IconButton>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function TextBody({
+  body,
+  onChange,
+}: {
+  body: Extract<Body, { type: "json" | "xml" | "text" }>;
+  onChange: (body: Body) => void;
+}) {
+  let status: { ok: boolean; message: string } | null = null;
+  if (body.type === "json" && body.text.trim()) {
+    try {
+      JSON.parse(body.text);
+      status = { ok: true, message: "Valid JSON" };
+    } catch (e) {
+      status = { ok: false, message: e instanceof Error ? e.message : "Invalid JSON" };
+    }
+  }
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      {body.type === "json" && (
+        <div className="flex shrink-0 items-center gap-2 px-3 pb-1.5 text-xs">
+          <button
+            type="button"
+            disabled={!status?.ok}
+            onClick={() => {
+              const pretty = formatJson(body.text);
+              if (pretty !== null) onChange({ ...body, text: pretty });
+            }}
+            className="rounded border border-line px-2 py-0.5 hover:bg-hover disabled:opacity-50"
+          >
+            Format
+          </button>
+          {status && (
+            <span className={cn("truncate", status.ok ? "text-ok" : "text-danger")} title={status.message}>
+              {status.message}
+            </span>
+          )}
+        </div>
+      )}
+      <div className="min-h-0 flex-1 border-t border-line">
+        <CodeEditor
+          ariaLabel={`${BODY_LABELS[body.type]} body`}
+          language={body.type === "text" ? "text" : body.type}
+          value={body.text}
+          placeholder={body.type === "json" ? '{ "key": "value" }' : undefined}
+          onChange={(text) => onChange({ ...body, text })}
+        />
+      </div>
+    </div>
+  );
+}
+
+function SettingsEditor({
+  settings,
+  onChange,
+}: {
+  settings: RequestSettings;
+  onChange: (settings: RequestSettings) => void;
+}) {
+  /** Writes a setting, dropping it when it equals the default. */
+  const setField = <K extends keyof RequestSettings>(key: K, value: RequestSettings[K] | undefined) => {
+    const next = { ...settings };
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+    onChange(next);
+  };
+  const [timeoutText, setTimeoutText] = useState(settings.timeoutMs?.toString() ?? "");
+  const timeoutValid = timeoutText === "" || /^\d+$/.test(timeoutText);
+
+  return (
+    <div className="flex max-w-xl flex-col gap-4 p-3">
+      <label className="flex flex-col gap-1">
+        <span className="font-medium">Timeout (ms)</span>
+        <input
+          inputMode="numeric"
+          value={timeoutText}
+          placeholder={`${DEFAULT_TIMEOUT_MS} (default)`}
+          onChange={(e) => {
+            const text = e.target.value.trim();
+            setTimeoutText(text);
+            if (text === "") setField("timeoutMs", undefined);
+            else if (/^\d+$/.test(text)) setField("timeoutMs", Number(text));
+          }}
+          className={cn(
+            "h-8 w-48 rounded-md border bg-surface px-2 font-mono text-xs outline-none focus:border-accent",
+            timeoutValid ? "border-line" : "border-danger",
+          )}
+        />
+        <span className="text-xs text-muted">
+          Covers connecting, sending and receiving the whole response. 0 means no timeout.
+        </span>
+      </label>
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          checked={settings.followRedirects !== false}
+          onChange={(e) => setField("followRedirects", e.target.checked ? undefined : false)}
+          className="mt-0.5 accent-[var(--accent)]"
+        />
+        <span>
+          <span className="font-medium">Follow redirects</span>
+          <span className="block text-xs text-muted">Up to 10 redirects are followed automatically.</span>
+        </span>
+      </label>
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          checked={settings.verifyTls !== false}
+          onChange={(e) => setField("verifyTls", e.target.checked ? undefined : false)}
+          className="mt-0.5 accent-[var(--accent)]"
+        />
+        <span>
+          <span className="font-medium">Verify TLS certificates</span>
+          <span className="block text-xs text-muted">Uses the operating system's trusted certificates.</span>
+          {settings.verifyTls === false && (
+            <span className="mt-1 flex items-center gap-1 text-xs text-warn">
+              <TriangleExclamationPoint className="size-3.5" />
+              Certificate checks are off for this request. Anyone on the network path could read or change the
+              traffic.
+            </span>
+          )}
+        </span>
+      </label>
+    </div>
+  );
+}

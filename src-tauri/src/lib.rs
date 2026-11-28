@@ -1,15 +1,21 @@
 mod error;
 mod fsutil;
+mod http;
+mod request_doc;
 mod settings;
+mod vars;
 mod workspace;
 
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use tauri::{Manager, State};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 
 use crate::error::{AppError, AppResult};
+use crate::http::{HttpEngine, HttpResponse, SendRequest};
+use crate::request_doc::RequestDoc;
 use crate::settings::{Settings, SettingsPatch, SettingsStore};
 use crate::workspace::Workspace;
 
@@ -107,6 +113,77 @@ async fn reload_workspace(path: String) -> AppResult<Workspace> {
     blocking(move || workspace::load(&dir)).await
 }
 
+#[tauri::command]
+async fn read_request(workspace_path: String, path: String) -> AppResult<RequestDoc> {
+    let dir = workspace_path_buf(&workspace_path)?;
+    blocking(move || request_doc::read(&dir, &path)).await
+}
+
+#[tauri::command]
+async fn save_request(
+    workspace_path: String,
+    path: String,
+    doc: RequestDoc,
+) -> AppResult<RequestDoc> {
+    let dir = workspace_path_buf(&workspace_path)?;
+    blocking(move || request_doc::save(&dir, &path, &doc)).await
+}
+
+#[tauri::command]
+async fn send_request(
+    engine: State<'_, HttpEngine>,
+    request: SendRequest,
+) -> AppResult<HttpResponse> {
+    // Variable scopes (environments, collection variables) arrive in M3.
+    engine.send(request, &[]).await
+}
+
+#[tauri::command]
+fn cancel_request(engine: State<'_, HttpEngine>, request_id: String) -> bool {
+    engine.cancel(&request_id)
+}
+
+/// Asks where to save a stored response body, then writes it. The path comes
+/// from the native dialog, never from the webview. Returns the saved path, or
+/// `None` if the user cancelled.
+#[tauri::command]
+async fn save_response_body(
+    app: AppHandle,
+    engine: State<'_, HttpEngine>,
+    response_id: String,
+) -> AppResult<Option<String>> {
+    let (bytes, content_type, url) = engine.stored_body(&response_id).ok_or_else(|| {
+        AppError::NotFound(
+            "This response is no longer in memory. Send the request again to save it.".into(),
+        )
+    })?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Save response body")
+        .set_file_name(http::suggested_file_name(&url, content_type.as_deref()))
+        .save_file(move |path| {
+            let _ = tx.send(path);
+        });
+    let Some(path) = rx.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let path = path
+        .into_path()
+        .map_err(|e| AppError::InvalidInput(format!("Unsupported save location: {e}")))?;
+    let shown = path.display().to_string();
+    blocking(move || Ok(std::fs::write(&path, bytes)?)).await?;
+    Ok(Some(shown))
+}
+
+fn workspace_path_buf(path: &str) -> AppResult<PathBuf> {
+    let dir = workspace_path(path)?;
+    if !workspace::is_workspace(&dir) {
+        return Err(AppError::NotAWorkspace(dir.display().to_string()));
+    }
+    Ok(dir)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -115,6 +192,7 @@ pub fn run() {
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
             app.manage(SettingsStore::load(config_dir.join(SETTINGS_FILE)));
+            app.manage(HttpEngine::new());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -124,6 +202,11 @@ pub fn run() {
             open_workspace,
             init_workspace,
             reload_workspace,
+            read_request,
+            save_request,
+            send_request,
+            cancel_request,
+            save_response_body,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

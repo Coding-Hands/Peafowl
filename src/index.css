@@ -16,6 +16,8 @@
   --color-accent-fg: var(--accent-fg);
   --color-danger: var(--danger);
   --color-warn: var(--warn);
+  --color-ok: var(--ok);
+  --color-info: var(--info);
   --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
 }
@@ -32,6 +34,18 @@
   --accent-fg: #ffffff;
   --danger: #c62828;
   --warn: #a15c00;
+  --ok: #1a7f37;
+  --info: #0b62c4;
+  --selection: #cfe0ff;
+  --active-line: #f3f5f8;
+  --search-match: #ffe58f;
+  --syn-key: #0b5cad;
+  --syn-string: #a3311b;
+  --syn-number: #0d7a5f;
+  --syn-keyword: #8a3fb8;
+  --syn-tag: #0b5cad;
+  --syn-attr: #8a3fb8;
+  --syn-comment: #6b7280;
   color-scheme: light;
 }
 
@@ -47,6 +61,18 @@
   --accent-fg: #0b1020;
   --danger: #ef6b6b;
   --warn: #e0a84a;
+  --ok: #4cc38a;
+  --info: #6aa8ff;
+  --selection: #2c4a78;
+  --active-line: #1d2126;
+  --search-match: #5c4a12;
+  --syn-key: #7cb7ff;
+  --syn-string: #e9a57a;
+  --syn-number: #6fd3b0;
+  --syn-keyword: #d19bf5;
+  --syn-tag: #7cb7ff;
+  --syn-attr: #d19bf5;
+  --syn-comment: #7d8590;
   color-scheme: dark;
 }
 
@@ -82,16 +108,26 @@ dialog::backdrop {
   background: rgb(0 0 0 / 0.45);
 }
 
-/* Resizable panel separator. */
+/* Resizable panel separators (vertical and horizontal). */
 [data-separator] {
-  width: 1px;
   background: var(--line);
   position: relative;
+}
+[data-separator][aria-orientation="vertical"] {
+  width: 1px;
+}
+[data-separator][aria-orientation="horizontal"] {
+  height: 1px;
 }
 [data-separator]::after {
   content: "";
   position: absolute;
+}
+[data-separator][aria-orientation="vertical"]::after {
   inset: 0 -3px;
+}
+[data-separator][aria-orientation="horizontal"]::after {
+  inset: -3px 0;
 }
 [data-separator="hover"],
 [data-separator="active"],

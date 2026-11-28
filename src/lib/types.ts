@@ -56,6 +56,85 @@ export interface OpenedWorkspace {
   settings: Settings;
 }
 
+// --- Requests (src-tauri/src/request_doc.rs) ---------------------------------
+
+export interface KeyValue {
+  key: string;
+  value: string;
+  /** Omitted means enabled. */
+  enabled?: boolean;
+}
+
+export interface MultipartField extends KeyValue {
+  /** Omitted means "text". For files, `value` is a local path. */
+  type?: "text" | "file";
+}
+
+export type Body =
+  | { type: "none" }
+  | { type: "json"; text: string }
+  | { type: "text"; text: string }
+  | { type: "xml"; text: string }
+  | { type: "formUrlEncoded"; fields: KeyValue[] }
+  | { type: "multipart"; fields: MultipartField[] }
+  | { type: "binary"; file: string | null };
+
+export type BodyType = Body["type"];
+
+export interface RequestSettings {
+  /** 0 disables the timeout; omitted uses the default (30 s). */
+  timeoutMs?: number;
+  followRedirects?: boolean;
+  verifyTls?: boolean;
+}
+
+export interface RequestDoc {
+  id: string | null;
+  name: string;
+  method: string;
+  url: string;
+  headers: KeyValue[];
+  body: Body;
+  settings: RequestSettings;
+}
+
+// --- HTTP (src-tauri/src/http.rs) --------------------------------------------
+
+export interface SendRequest {
+  requestId: string;
+  method: string;
+  url: string;
+  headers: KeyValue[];
+  body: Body;
+  settings: RequestSettings;
+}
+
+export interface ResponseHeader {
+  name: string;
+  value: string;
+}
+
+export type ResponseBody =
+  | { kind: "empty" }
+  | { kind: "text"; text: string }
+  | { kind: "binary" }
+  | { kind: "tooLarge" };
+
+export interface HttpResponse {
+  responseId: string;
+  status: number;
+  statusText: string;
+  httpVersion: string;
+  headers: ResponseHeader[];
+  contentType: string | null;
+  body: ResponseBody;
+  size: number;
+  timing: { ttfbMs: number; totalMs: number };
+  url: string;
+  redirected: boolean;
+  requestUrl: string;
+}
+
 export type AppErrorKind =
   | "io"
   | "invalidJson"
@@ -64,6 +143,14 @@ export type AppErrorKind =
   | "alreadyAWorkspace"
   | "unsupportedFormatVersion"
   | "invalidInput"
+  | "unresolvedVariables"
+  | "timeout"
+  | "connection"
+  | "tls"
+  | "cancelled"
+  | "responseTooLarge"
+  | "http"
+  | "notFound"
   | "unknown";
 
 export interface AppError {

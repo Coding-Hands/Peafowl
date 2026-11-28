@@ -17,11 +17,14 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-window-state = "2"
 thiserror = "2"
 uuid = { version = "1.29", features = ["v7", "serde"] }
+reqwest = { version = "0.13", features = ["multipart", "stream", "gzip", "brotli", "deflate", "zstd"] }
+futures-util = "0.3"
+tokio = { version = "1", features = ["fs", "macros", "sync", "time"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
@@ -34,3 +37,5 @@ strip = true
 
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+wiremock = "0.6"

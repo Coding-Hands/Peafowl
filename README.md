@@ -4,20 +4,53 @@ An open-source, local-first desktop API client. Collections are plain files
 designed to live in Git, so teams collaborate with the Git hosting they
 already use. No account, server or subscription is required.
 
-> **Status:** early development, milestone M1 (desktop shell, settings and
-> workspace navigation). The product and technical plan is in
+> **Status:** early development, milestone M2 (HTTP engine and
+> request/response editor). The product and technical plan is in
 > [api_client_product_technical_plan.md](api_client_product_technical_plan.md).
 > "CHAPI Client" is a working name.
 
-## What works today (M1)
+## What works today
+
+**Workspaces (M1)**
 
 - Open a workspace folder, or initialize a new one (`api-client.json`,
   `collections/`, `environments/`, `.gitignore` entry for `*.local.json`).
 - Browse collections, folders and requests from disk, sorted as described in
   plan §8.2. Malformed files show as warnings instead of hiding the workspace.
-- Open requests in tabs (read-only until the M2 request editor).
 - Command palette, recent workspaces, light/dark/system theme, resizable
-  sidebar, and window size and position remembered between runs.
+  panels, and window size and position remembered between runs.
+
+**Requests and responses (M2)**
+
+- Requests run in Rust (reqwest), not the webview, so browser CORS rules
+  don't apply. TLS uses the operating system's trusted certificates, and the
+  system proxy is used automatically.
+- Any HTTP method, including custom ones. Query parameters (kept in sync with
+  the URL), headers that can be switched off individually, and JSON, XML,
+  text, URL-encoded form, multipart (with files) and binary-file bodies.
+- Per-request timeout (default 30 s), redirect following and certificate
+  verification, with a clear warning when verification is off.
+- Send and cancel at any time. Errors are classified as timeout, connection,
+  TLS, invalid request or unresolved variables, with readable messages.
+- Response status, time (and time to first byte), size, HTTP version, headers,
+  parsed cookies, and pretty or raw bodies with syntax highlighting. Binary
+  and very large bodies can be saved to a file. Response bodies are capped at
+  100 MB.
+- Save edits to request files (`Mod+S`). Fields the app doesn't edit,
+  including unknown fields from newer versions, are preserved, and keys are
+  written in a fixed order for clean diffs. Unsaved changes are marked on
+  tabs, and the app asks before discarding them (closing a tab, switching
+  workspace or quitting).
+- Scratch requests (`Mod+N`) for quick one-off calls.
+- Generate code for the current request: cURL, JavaScript `fetch`, Python
+  `requests`.
+- Numbers are never rounded: large integers and long decimals in JSON bodies
+  are kept exactly as typed, both on disk and in pretty-printed responses.
+
+**Not yet:** `{{variables}}` and environments (M3; requests that use them
+report "unresolved variables" for now), authentication helpers (M4),
+request history and a persistent cookie jar, HTML preview, client
+certificates and manual proxy settings.
 
 ### Keyboard shortcuts
 
@@ -26,6 +59,9 @@ already use. No account, server or subscription is required.
 | Shortcut | Action |
 |---|---|
 | `Mod+K` | Command palette (search requests and commands) |
+| `Mod+Enter` | Send request (also `Enter` in the URL field) |
+| `Mod+S` | Save request |
+| `Mod+N` | New scratch request |
 | `Mod+O` | Open workspace |
 | `Mod+R` | Reload workspace from disk |
 | `Mod+W` | Close tab |
@@ -82,15 +118,22 @@ Build a debug binary without installers: `pnpm tauri build --debug --no-bundle`.
 |---|---|
 | `src/` | React + TypeScript UI (Zustand store, components, IPC wrappers) |
 | `src-tauri/src/workspace.rs` | Workspace loading and initialization (collection format) |
+| `src-tauri/src/request_doc.rs` | Reading and saving `*.request.json` files |
+| `src-tauri/src/http.rs` | HTTP engine: execution, cancellation, limits, error classification |
+| `src-tauri/src/vars.rs` | `{{variable}}` substitution |
 | `src-tauri/src/settings.rs` | Local preferences and recent workspaces |
 | `src-tauri/src/lib.rs` | Tauri commands and app setup |
 | `src-tauri/capabilities/` | Frontend permissions (only the native folder picker) |
 
 ## Security notes
 
-- The frontend has no direct filesystem access. All file reads and writes go
-  through the Rust commands, and the only plugin permission granted to the
-  UI is the native folder picker.
+- The frontend has no direct filesystem or network access. File reads and
+  writes and HTTP requests go through the Rust commands. Request files can
+  only be read or written inside the workspace's `collections/` folder, and
+  response bodies are saved only to a location picked in the native dialog.
+- Plugin permissions granted to the UI: the native open dialog, the native
+  confirmation dialog, and destroying its own window (needed to finish
+  closing after the unsaved-changes check).
 - A strict Content Security Policy is set in `src-tauri/tauri.conf.json`.
 - Settings are stored locally in the OS app-config directory and never
   written to a workspace.
