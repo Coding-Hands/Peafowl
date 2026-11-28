@@ -9,6 +9,7 @@
 //!   exported files into a new folder chosen the same way. Paths inside an
 //!   export are validated: they can't escape the new folder.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -19,11 +20,13 @@ use uuid::Uuid;
 use crate::auth::Auth;
 use crate::containers::CONTAINER_KEYS;
 use crate::error::{AppError, AppResult};
-use crate::fsutil::{file_stem_for, to_json, unique_child, write_atomic, write_merged};
+use crate::fsutil::{
+    file_stem_for, to_json, unique_child, write_atomic, write_merged, write_merged_raw,
+};
 use crate::model::{KeyValue, Variable};
 use crate::paths::to_rel;
 use crate::request_doc::{
-    Body, REQUEST_KEYS, RequestDoc, RequestExample, RequestSettings, Scripts, body_to_disk,
+    Body, REQUEST_KEYS, RequestDoc, RequestExample, RequestSettings, Scripts, body_to_raw,
 };
 use crate::secrets::SecretStore;
 use crate::workspace::{
@@ -258,13 +261,14 @@ pub(crate) fn write_request(dir: &Path, r: &PlanRequest, order: i64) -> AppResul
     if let Some(auth) = crate::auth::to_disk(&r.auth)? {
         owned.insert("authentication".into(), auth);
     }
-    if let Some(body) = body_to_disk(&r.body)? {
-        owned.insert("body".into(), body);
+    let mut owned_raw = HashMap::new();
+    if let Some(body) = body_to_raw(&r.body, None)? {
+        owned_raw.insert("body".to_string(), body);
     }
     if !r.examples.is_empty() {
-        owned.insert(
-            "examples".into(),
-            crate::request_doc::examples_to_disk(&r.examples)?,
+        owned_raw.insert(
+            "examples".to_string(),
+            crate::request_doc::examples_to_raw(&r.examples, None)?,
         );
     }
     if !r.variables.is_empty() {
@@ -285,7 +289,7 @@ pub(crate) fn write_request(dir: &Path, r: &PlanRequest, order: i64) -> AppResul
     if !r.source.is_null() {
         owned.insert(SOURCE_KEY.into(), r.source.clone());
     }
-    write_merged(&path, &Map::new(), owned, &[], REQUEST_KEYS)
+    write_merged_raw(&path, &Map::new(), owned, owned_raw, &[], REQUEST_KEYS)
 }
 
 /// Writes a folder and everything in it; returns the number of requests.

@@ -5,6 +5,7 @@
 //! inside them inherit, and variables. The workspace manifest can define
 //! workspace-wide ("global") variables.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -12,9 +13,10 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
-use crate::fsutil::{read_object_or_empty, to_json, write_merged};
+use crate::fsutil::{read_object_or_empty, read_raw_fields, to_json, write_merged_raw};
 use crate::model::{
-    KeyValue, Variable, list_field, set_or_remove, str_field, validate_variable_names,
+    KeyValue, Variable, keep_nested_unknown, list_field, set_or_remove, str_field,
+    validate_variable_names,
 };
 use crate::paths::{ItemKind, resolve_container};
 use crate::workspace::{COLLECTION_META, FOLDER_META, MANIFEST_FILE, SUPPORTED_FORMAT_VERSION};
@@ -134,7 +136,9 @@ pub fn save_container(workspace: &Path, rel: &str, doc: &ContainerDoc) -> AppRes
         }
         None => remove.push("authentication"),
     }
-    write_merged(&path, &existing, owned, &remove, CONTAINER_KEYS)?;
+    let mut owned_raw = HashMap::new();
+    keep_nested_unknown(&owned, read_raw_fields(&path).as_ref(), &mut owned_raw);
+    write_merged_raw(&path, &existing, owned, owned_raw, &remove, CONTAINER_KEYS)?;
     read_container_dir(&dir, kind)
 }
 
@@ -200,7 +204,9 @@ pub fn save_workspace(workspace: &Path, doc: &WorkspaceDoc) -> AppResult<Workspa
         "variables",
         to_json(&doc.variables)?,
     );
-    write_merged(&path, &existing, owned, &remove, MANIFEST_KEYS)?;
+    let mut owned_raw = HashMap::new();
+    keep_nested_unknown(&owned, read_raw_fields(&path).as_ref(), &mut owned_raw);
+    write_merged_raw(&path, &existing, owned, owned_raw, &remove, MANIFEST_KEYS)?;
     read_workspace(workspace)
 }
 
@@ -208,6 +214,32 @@ pub fn save_workspace(workspace: &Path, doc: &WorkspaceDoc) -> AppResult<Workspa
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn container_keeps_unknown_nested_fields_and_numbers() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        fs::create_dir_all(ws.join("collections/A")).unwrap();
+        let meta = ws.join("collections/A/_collection.json");
+        fs::write(
+            &meta,
+            r#"{ "id": "c", "name": "A", "headers": [{ "key": "H", "value": "1", "x-h": 1 }],
+                "authentication": { "type": "apiKey", "key": "k", "value": "v", "x-a": 2 },
+                "variables": [{ "name": "n", "value": "1", "x-v": 3 }],
+                "x-big": 12345678901234567890123 }"#,
+        )
+        .unwrap();
+        let mut doc = read_container(ws, "collections/A").unwrap();
+        doc.headers[0].value = "2".into();
+        save_container(ws, "collections/A", &doc).unwrap();
+        let text = fs::read_to_string(&meta).unwrap();
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["headers"][0]["value"], "2");
+        assert_eq!(v["headers"][0]["x-h"], 1);
+        assert_eq!(v["authentication"]["x-a"], 2);
+        assert_eq!(v["variables"][0]["x-v"], 3);
+        assert!(text.contains("\"x-big\": 12345678901234567890123"));
+    }
 
     #[test]
     fn container_round_trip_creates_missing_meta_and_keeps_unknown() {

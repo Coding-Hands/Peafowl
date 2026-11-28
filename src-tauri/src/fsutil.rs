@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -7,6 +8,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use crate::error::{AppError, AppResult};
+use crate::rawjson;
 
 /// Serializes `value` as pretty JSON with a trailing newline.
 ///
@@ -84,6 +86,8 @@ pub fn read_object_or_empty(path: &Path) -> AppResult<Map<String, Value>> {
 ///   the same key order and diffs stay small.
 /// - Any other existing keys (including ones from newer versions) follow in
 ///   their original order.
+/// - Existing values are written back from the file's own text, so numbers
+///   and escapes the app doesn't edit never change.
 pub fn write_merged(
     path: &Path,
     existing: &Map<String, Value>,
@@ -91,24 +95,75 @@ pub fn write_merged(
     remove: &[&str],
     canonical: &[&str],
 ) -> AppResult<()> {
-    let mut out = Map::new();
+    write_merged_raw(path, existing, owned, HashMap::new(), remove, canonical)
+}
+
+/// Like [`write_merged`], with some owned values given as JSON text
+/// (`owned_raw` wins over `owned`), for values that must be written exactly.
+pub fn write_merged_raw(
+    path: &Path,
+    existing: &Map<String, Value>,
+    owned: Map<String, Value>,
+    owned_raw: HashMap<String, String>,
+    remove: &[&str],
+    canonical: &[&str],
+) -> AppResult<()> {
+    let existing_raw = read_raw_fields(path);
+    let mut keys: Vec<String> = vec![];
+    let has = |key: &str| {
+        owned_raw.contains_key(key) || owned.contains_key(key) || existing.contains_key(key)
+    };
     for key in canonical {
-        if remove.contains(key) {
-            continue;
-        }
-        if let Some(v) = owned.get(*key).or_else(|| existing.get(*key)) {
-            out.insert((*key).to_string(), v.clone());
+        if !remove.contains(key) && has(key) {
+            keys.push((*key).to_string());
         }
     }
-    for (key, value) in owned.iter().chain(existing.iter()) {
+    for key in owned_raw.keys().chain(owned.keys()).chain(existing.keys()) {
         if !canonical.contains(&key.as_str())
             && !remove.contains(&key.as_str())
-            && !out.contains_key(key)
+            && !keys.contains(key)
         {
-            out.insert(key.clone(), value.clone());
+            keys.push(key.clone());
         }
     }
-    write_atomic(path, &to_pretty_json(&Value::Object(out))?)
+    let mut entries = vec![];
+    for key in keys {
+        let text = if let Some(raw) = owned_raw.get(&key) {
+            rawjson::pretty(raw)
+        } else if let Some(v) = owned.get(&key) {
+            pretty_value(v)?
+        } else if let Some(raw) = existing_raw.as_ref().and_then(|r| r.get(&key)) {
+            rawjson::pretty(raw.get())
+        } else {
+            pretty_value(&existing[&key])?
+        };
+        // Nested lines are indented one level under the key.
+        entries.push(format!(
+            "  {}: {}",
+            Value::String(key),
+            text.replace('\n', "\n  ")
+        ));
+    }
+    let body = if entries.is_empty() {
+        "{}\n".to_string()
+    } else {
+        format!("{{\n{}\n}}\n", entries.join(",\n"))
+    };
+    write_atomic(path, &body)
+}
+
+fn pretty_value(v: &Value) -> AppResult<String> {
+    serde_json::to_string_pretty(v).map_err(|source| AppError::Json {
+        path: "<memory>".into(),
+        source,
+    })
+}
+
+/// The top-level entries of a JSON object file with each value's exact text,
+/// or `None` if the file is missing or isn't a JSON object.
+pub fn read_raw_fields(path: &Path) -> Option<rawjson::RawEntries> {
+    let text = fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text).ok()
 }
 
 pub fn to_json<T: Serialize>(value: &T) -> AppResult<Value> {

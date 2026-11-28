@@ -1,11 +1,79 @@
 //! Types shared by requests, folders, collections, environments and the
 //! workspace manifest.
 
+use std::collections::HashMap;
+
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::error::{AppError, AppResult};
+use crate::rawjson::{self, RawEntries};
+
+/// Keys this version writes for headers and form fields.
+pub const KEY_VALUE_KEYS: &[&str] = &["key", "value", "enabled"];
+/// Keys this version writes for variables.
+pub const VARIABLE_KEYS: &[&str] = &["name", "value", "enabled"];
+/// Keys this version writes for `authentication`, across all auth types.
+pub const AUTH_KEYS: &[&str] = &[
+    "type",
+    "username",
+    "password",
+    "token",
+    "prefix",
+    "key",
+    "value",
+    "in",
+    "grantType",
+    "authUrl",
+    "tokenUrl",
+    "clientId",
+    "clientSecret",
+    "scope",
+    "audience",
+    "usePkce",
+    "redirectUri",
+    "clientAuth",
+    "tokenPrefix",
+];
+
+/// Writes `headers`, `variables` and `authentication` from `owned` as JSON
+/// text that keeps the unknown keys of the existing file's items: headers
+/// matched by key, variables by name, and auth only if its type is unchanged.
+pub fn keep_nested_unknown(
+    owned: &Map<String, Value>,
+    raw: Option<&RawEntries>,
+    owned_raw: &mut HashMap<String, String>,
+) {
+    let existing = |key: &str| raw.and_then(|r| r.get(key));
+    let items = |v: &Value| -> Vec<Vec<(String, String)>> {
+        v.as_array()
+            .map(|a| a.iter().map(rawjson::value_entries).collect())
+            .unwrap_or_default()
+    };
+    if let Some(v) = owned.get("headers") {
+        owned_raw.insert(
+            "headers".into(),
+            rawjson::merge_list(&items(v), existing("headers"), "key", KEY_VALUE_KEYS),
+        );
+    }
+    if let Some(v) = owned.get("variables") {
+        owned_raw.insert(
+            "variables".into(),
+            rawjson::merge_list(&items(v), existing("variables"), "name", VARIABLE_KEYS),
+        );
+    }
+    if let Some(v) = owned.get("authentication") {
+        owned_raw.insert(
+            "authentication".into(),
+            rawjson::merge_unknown_same_type(
+                rawjson::value_entries(v),
+                existing("authentication"),
+                AUTH_KEYS,
+            ),
+        );
+    }
+}
 
 pub fn yes() -> bool {
     true

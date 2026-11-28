@@ -15,6 +15,7 @@ mod model;
 mod oauth;
 mod openapi;
 mod paths;
+mod rawjson;
 mod request_doc;
 mod runner;
 mod scripting;

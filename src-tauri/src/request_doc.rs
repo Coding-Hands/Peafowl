@@ -1,23 +1,28 @@
 //! Reading and saving `*.request.json` files (plan §8.2).
 //!
 //! The editor works with [`RequestDoc`]. On disk, JSON bodies are stored as
-//! JSON values (so diffs are readable) and every field this version does not
-//! edit is preserved byte-for-byte in meaning, including unknown fields from
-//! newer versions.
+//! JSON values (so diffs are readable), with numbers and escapes exactly as
+//! typed. Every field this version does not edit, including unknown fields
+//! from newer versions (also inside headers, auth, body and so on), is
+//! written back exactly as it was.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
-use crate::fsutil::{read_object, to_json, write_merged};
+use crate::fsutil::{read_object, read_raw_fields, to_json, write_merged_raw};
 pub use crate::model::KeyValue;
 use crate::model::{
-    Variable, is_true, list_field, set_or_remove, str_field, validate_variable_names, yes,
+    Variable, is_true, keep_nested_unknown, list_field, set_or_remove, str_field,
+    validate_variable_names, yes,
 };
 pub use crate::paths::resolve_request_path;
+use crate::rawjson;
 use crate::workspace::{REQUEST_SUFFIX, SUPPORTED_FORMAT_VERSION};
 
 /// Key order for request files. Unknown keys follow, in their existing order.
@@ -219,7 +224,16 @@ pub(crate) fn scripts_to_disk(scripts: &Scripts, existing: Option<&Value>) -> Va
 // ---------------------------------------------------------------------------
 
 /// Converts the on-disk `body` value to the editor model.
-fn body_from_disk(value: Option<&Value>) -> AppResult<Body> {
+///
+/// `raw` is the body's exact text in the file: JSON content is shown from it,
+/// so numbers and escapes appear exactly as written.
+fn body_from_disk(value: Option<&Value>, raw: Option<&RawValue>) -> AppResult<Body> {
+    let raw = raw.and_then(rawjson::entries);
+    let exact = |key: &str| {
+        raw.as_ref()
+            .and_then(|r| r.get(key))
+            .map(|r| rawjson::pretty(r.get()))
+    };
     let Some(value) = value else {
         return Ok(Body::None);
     };
@@ -246,7 +260,8 @@ fn body_from_disk(value: Option<&Value>) -> AppResult<Body> {
             text: match content {
                 None | Some(Value::Null) => String::new(),
                 Some(Value::String(s)) => s.clone(),
-                Some(v) => serde_json::to_string_pretty(v).unwrap_or_default(),
+                Some(v) => exact("content")
+                    .unwrap_or_else(|| serde_json::to_string_pretty(v).unwrap_or_default()),
             },
         },
         "text" => Body::Text {
@@ -264,7 +279,8 @@ fn body_from_disk(value: Option<&Value>) -> AppResult<Body> {
             variables: match obj.get("variables") {
                 None | Some(Value::Null) => String::new(),
                 Some(Value::String(s)) => s.clone(),
-                Some(v) => serde_json::to_string_pretty(v).unwrap_or_default(),
+                Some(v) => exact("variables")
+                    .unwrap_or_else(|| serde_json::to_string_pretty(v).unwrap_or_default()),
             },
         },
         "formUrlEncoded" => Body::FormUrlEncoded {
@@ -293,114 +309,163 @@ pub struct RequestExample {
     pub body: Body,
 }
 
-/// Examples on disk: `[{ "name", "summary"?, "body": <body as on disk> }]`.
-pub fn examples_to_disk(examples: &[RequestExample]) -> AppResult<Value> {
-    let mut out = vec![];
+/// Examples on disk: `[{ "name", "summary"?, "body": <body as on disk> }]`,
+/// as JSON text. Each example keeps unknown fields of the existing example
+/// with the same name.
+pub fn examples_to_raw(
+    examples: &[RequestExample],
+    existing: Option<&RawValue>,
+) -> AppResult<String> {
+    let mut old: Vec<Option<Box<RawValue>>> = existing
+        .and_then(rawjson::items)
+        .unwrap_or_default()
+        .into_iter()
+        .map(Some)
+        .collect();
+    let mut parts = vec![];
     for ex in examples {
-        let mut m = Map::new();
-        m.insert("name".into(), Value::String(ex.name.clone()));
+        let matched = old
+            .iter_mut()
+            .find(|o| {
+                o.as_deref()
+                    .and_then(rawjson::entries)
+                    .and_then(|e| e.get("name").and_then(rawjson::as_str))
+                    .as_deref()
+                    == Some(ex.name.as_str())
+            })
+            .and_then(Option::take);
+        let old_entries = matched.as_deref().and_then(rawjson::entries);
+        let mut entries = vec![(
+            "name".to_string(),
+            Value::String(ex.name.clone()).to_string(),
+        )];
         if !ex.summary.is_empty() {
-            m.insert("summary".into(), Value::String(ex.summary.clone()));
+            entries.push((
+                "summary".into(),
+                Value::String(ex.summary.clone()).to_string(),
+            ));
         }
-        m.insert(
-            "body".into(),
-            body_to_disk(&ex.body)?.unwrap_or(Value::Null),
-        );
-        out.push(Value::Object(m));
+        let body = body_to_raw(&ex.body, old_entries.as_ref().and_then(|e| e.get("body")))?;
+        entries.push(("body".into(), body.unwrap_or_else(|| "null".into())));
+        parts.push(rawjson::merge_unknown(
+            entries,
+            matched.as_deref(),
+            &["name", "summary", "body"],
+        ));
     }
-    Ok(Value::Array(out))
+    Ok(format!("[{}]", parts.join(",")))
 }
 
-fn examples_from_disk(value: Option<&Value>) -> AppResult<Vec<RequestExample>> {
+fn examples_from_disk(
+    value: Option<&Value>,
+    raw: Option<&RawValue>,
+) -> AppResult<Vec<RequestExample>> {
     let Some(Value::Array(items)) = value else {
         return Ok(vec![]);
     };
+    let raw_items = raw.and_then(rawjson::items).unwrap_or_default();
     items
         .iter()
-        .filter_map(Value::as_object)
-        .map(|m| {
+        .enumerate()
+        .filter_map(|(i, v)| v.as_object().map(|m| (i, m)))
+        .map(|(i, m)| {
+            let raw_body = raw_items
+                .get(i)
+                .and_then(|r| rawjson::entries(r))
+                .and_then(|e| e.get("body").map(|b| b.to_owned()));
             Ok(RequestExample {
                 name: str_field(m, "name").unwrap_or_else(|| "Example".into()),
                 summary: str_field(m, "summary").unwrap_or_default(),
-                body: body_from_disk(m.get("body").filter(|b| !b.is_null()))?,
+                body: body_from_disk(m.get("body").filter(|b| !b.is_null()), raw_body.as_deref())?,
             })
         })
         .collect()
 }
 
-/// Converts the editor body to its on-disk value, or `None` to omit `body`.
-pub fn body_to_disk(body: &Body) -> AppResult<Option<Value>> {
-    let make = |kind: &str, key: &str, content: Value| {
-        let mut m = Map::new();
-        m.insert("type".into(), Value::String(kind.into()));
-        m.insert(key.into(), content);
-        Some(Value::Object(m))
+const BODY_KEYS: &[&str] = &["type", "content", "query", "variables", "file"];
+const FIELD_KEYS: &[&str] = &["key", "value", "enabled"];
+const PART_KEYS: &[&str] = &["key", "value", "type", "enabled"];
+
+/// The on-disk `body` as JSON text, or `None` to omit it. Unknown fields of
+/// an existing body of the same type (and of form fields with the same key)
+/// are kept.
+pub fn body_to_raw(body: &Body, existing: Option<&RawValue>) -> AppResult<Option<String>> {
+    let s = |v: &str| Value::String(v.to_string()).to_string();
+    let old = existing.and_then(rawjson::entries);
+    let old_content = |t: &str| {
+        let old = old.as_ref()?;
+        (old.get("type").and_then(rawjson::as_str).as_deref() == Some(t))
+            .then(|| old.get("content"))
+            .flatten()
     };
-    Ok(match body {
-        Body::None => None,
-        Body::Json { text } => make("json", "content", json_body_content(text)),
-        Body::Text { text } => make("text", "content", Value::String(text.clone())),
-        Body::Xml { text } => make("xml", "content", Value::String(text.clone())),
+    let fields = |list: Value| -> Vec<Vec<(String, String)>> {
+        list.as_array()
+            .map(|a| a.iter().map(rawjson::value_entries).collect())
+            .unwrap_or_default()
+    };
+    let entries: Vec<(String, String)> = match body {
+        Body::None => return Ok(None),
+        Body::Json { text } => vec![
+            ("type".into(), s("json")),
+            ("content".into(), json_text(text)),
+        ],
+        Body::Text { text } => vec![("type".into(), s("text")), ("content".into(), s(text))],
+        Body::Xml { text } => vec![("type".into(), s("xml")), ("content".into(), s(text))],
         Body::Graphql { query, variables } => {
-            let mut m = Map::new();
-            m.insert("type".into(), Value::String("graphql".into()));
-            m.insert("query".into(), Value::String(query.clone()));
-            let vars = json_body_content(variables);
-            if !vars.is_null() {
-                m.insert("variables".into(), vars);
+            let mut e = vec![("type".into(), s("graphql")), ("query".into(), s(query))];
+            if !variables.trim().is_empty() {
+                e.push(("variables".into(), json_text(variables)));
             }
-            Some(Value::Object(m))
+            e
         }
-        Body::FormUrlEncoded { fields } => make("formUrlEncoded", "content", to_json(fields)?),
-        Body::Multipart { fields } => make("multipart", "content", to_json(fields)?),
-        Body::Binary { file } => make(
-            "binary",
-            "file",
-            file.clone().map(Value::String).unwrap_or(Value::Null),
-        ),
-    })
+        Body::FormUrlEncoded { fields: f } => vec![
+            ("type".into(), s("formUrlEncoded")),
+            (
+                "content".into(),
+                rawjson::merge_list(
+                    &fields(to_json(f)?),
+                    old_content("formUrlEncoded"),
+                    "key",
+                    FIELD_KEYS,
+                ),
+            ),
+        ],
+        Body::Multipart { fields: f } => vec![
+            ("type".into(), s("multipart")),
+            (
+                "content".into(),
+                rawjson::merge_list(
+                    &fields(to_json(f)?),
+                    old_content("multipart"),
+                    "key",
+                    PART_KEYS,
+                ),
+            ),
+        ],
+        Body::Binary { file } => vec![
+            ("type".into(), s("binary")),
+            (
+                "file".into(),
+                file.as_deref().map(s).unwrap_or_else(|| "null".into()),
+            ),
+        ],
+    };
+    Ok(Some(rawjson::merge_unknown_same_type(
+        entries, existing, BODY_KEYS,
+    )))
 }
 
-/// Stores a JSON body as a JSON value when that is lossless, otherwise as the
-/// original text. Parsing can change a body: large integers and long decimals
-/// are rounded to f64, `\u` escapes are normalized and duplicate keys are
-/// merged. So the parsed value is used only if it re-serializes to exactly
-/// the same tokens as the text.
-fn json_body_content(text: &str) -> Value {
+/// A JSON body as stored: the text itself when it is valid JSON (stored as a
+/// JSON value for readable diffs, with numbers and escapes exactly as
+/// typed), a string when it isn't (yet), and `null` when empty.
+fn json_text(text: &str) -> String {
     if text.trim().is_empty() {
-        return Value::Null;
+        "null".into()
+    } else if serde_json::from_str::<serde::de::IgnoredAny>(text).is_ok() {
+        text.trim().to_string()
+    } else {
+        Value::String(text.to_string()).to_string()
     }
-    match serde_json::from_str::<Value>(text) {
-        Ok(value) if serde_json::to_string(&value).ok().as_deref() == Some(&minify_json(text)) => {
-            value
-        }
-        _ => Value::String(text.to_string()),
-    }
-}
-
-/// Removes insignificant whitespace (outside strings) from JSON text.
-fn minify_json(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut in_string = false;
-    let mut escaped = false;
-    for c in text.chars() {
-        if in_string {
-            out.push(c);
-            if escaped {
-                escaped = false;
-            } else if c == '\\' {
-                escaped = true;
-            } else if c == '"' {
-                in_string = false;
-            }
-        } else if c == '"' {
-            in_string = true;
-            out.push(c);
-        } else if !c.is_whitespace() {
-            out.push(c);
-        }
-    }
-    out
 }
 
 // ---------------------------------------------------------------------------
@@ -423,6 +488,8 @@ pub fn read(workspace: &Path, rel: &str) -> AppResult<RequestDoc> {
     let path = resolve_request_path(workspace, rel)?;
     let map = read_object(&path)?;
     check_version(&map)?;
+    let raw = read_raw_fields(&path);
+    let raw_field = |key: &str| raw.as_ref().and_then(|r| r.get(key));
 
     let headers = list_field(&map, "headers")?;
     let settings = match map.get("settings") {
@@ -457,8 +524,8 @@ pub fn read(workspace: &Path, rel: &str) -> AppResult<RequestDoc> {
             .unwrap_or_else(|| "GET".into()),
         url: str_field(&map, "url").unwrap_or_default(),
         headers,
-        body: body_from_disk(map.get("body"))?,
-        examples: examples_from_disk(map.get("examples"))?,
+        body: body_from_disk(map.get("body"), raw_field("body"))?,
+        examples: examples_from_disk(map.get("examples"), raw_field("examples"))?,
         auth: crate::auth::from_disk(map.get("authentication"))?,
         variables: list_field(&map, "variables")?,
         scripts: scripts_from_disk(map.get("scripts")),
@@ -467,13 +534,18 @@ pub fn read(workspace: &Path, rel: &str) -> AppResult<RequestDoc> {
 }
 
 /// Saves the editable fields of `doc` into an existing request file. Fields
-/// this version doesn't edit (order, authentication, unknown keys) are kept. Returns the document as saved (with an ID if one was
+/// this version doesn't edit (such as `order`) and unknown keys, including
+/// unknown keys inside headers, variables, auth, body, examples and settings,
+/// are kept exactly. Returns the document as saved (with an ID if one was
 /// generated).
 pub fn save(workspace: &Path, rel: &str, doc: &RequestDoc) -> AppResult<RequestDoc> {
     let path = resolve_request_path(workspace, rel)?;
     let existing = read_object(&path)?;
     check_version(&existing)?;
     validate(doc)?;
+    let raw = read_raw_fields(&path);
+    let raw_field = |key: &str| raw.as_ref().and_then(|r| r.get(key));
+    let mut owned_raw: HashMap<String, String> = HashMap::new();
 
     let mut owned: Map<String, Value> = Map::new();
     owned.insert(
@@ -514,9 +586,9 @@ pub fn save(workspace: &Path, rel: &str, doc: &RequestDoc) -> AppResult<RequestD
         "variables",
         to_json(&doc.variables)?,
     );
-    match body_to_disk(&doc.body)? {
-        Some(v) => {
-            owned.insert("body".into(), v);
+    match body_to_raw(&doc.body, raw_field("body"))? {
+        Some(text) => {
+            owned_raw.insert("body".into(), text);
         }
         None => remove.push("body"),
     }
@@ -526,12 +598,14 @@ pub fn save(workspace: &Path, rel: &str, doc: &RequestDoc) -> AppResult<RequestD
         owned.insert("settings".into(), to_json(&doc.settings)?);
     }
 
-    set_or_remove(
-        &mut owned,
-        &mut remove,
-        "examples",
-        examples_to_disk(&doc.examples)?,
-    );
+    if doc.examples.is_empty() {
+        remove.push("examples");
+    } else {
+        owned_raw.insert(
+            "examples".into(),
+            examples_to_raw(&doc.examples, raw_field("examples"))?,
+        );
+    }
     set_or_remove(
         &mut owned,
         &mut remove,
@@ -544,7 +618,18 @@ pub fn save(workspace: &Path, rel: &str, doc: &RequestDoc) -> AppResult<RequestD
         }
         None => remove.push("authentication"),
     }
-    write_merged(&path, &existing, owned, &remove, REQUEST_KEYS)?;
+    keep_nested_unknown(&owned, raw.as_ref(), &mut owned_raw);
+    if let Some(settings) = owned.get("settings") {
+        owned_raw.insert(
+            "settings".into(),
+            rawjson::merge_unknown(
+                rawjson::value_entries(settings),
+                raw_field("settings"),
+                &["timeoutMs", "followRedirects", "verifyTls"],
+            ),
+        );
+    }
+    write_merged_raw(&path, &existing, owned, owned_raw, &remove, REQUEST_KEYS)?;
     read(workspace, rel)
 }
 
@@ -870,5 +955,173 @@ mod tests {
         doc.method = "PROPFIND".into();
         doc.name = " ".into();
         assert!(save(dir.path(), &rel, &doc).is_err());
+    }
+
+    /// Removes insignificant whitespace (outside strings) from JSON text.
+    fn minify_json(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut in_string = false;
+        let mut escaped = false;
+        for c in text.chars() {
+            if in_string {
+                out.push(c);
+                if escaped {
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == '"' {
+                    in_string = false;
+                }
+            } else if c == '"' {
+                in_string = true;
+                out.push(c);
+            } else if !c.is_whitespace() {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    const PRECISE: &str = r#"{
+  "formatVersion": 1,
+  "id": "r1",
+  "name": "Precise",
+  "order": 1000,
+  "method": "POST",
+  "url": "https://example.com",
+  "body": {
+    "type": "json",
+    "content": {
+      "id": 12345678901234567890123,
+      "price": 1.50,
+      "rate": 0.1000000000000000055511151231257827,
+      "e": 1E2,
+      "s": "café"
+    }
+  },
+  "examples": [
+    {
+      "name": "Big",
+      "body": {
+        "type": "json",
+        "content": [
+          98765432109876543210
+        ]
+      }
+    }
+  ],
+  "x-future": {
+    "big": 98765432109876543210,
+    "f": 2.50
+  }
+}
+"#;
+
+    #[test]
+    fn hand_written_numbers_are_never_rounded() {
+        // With an escape serde_json would normalize ("é" -> "é").
+        let precise = PRECISE.replace("café", "caf\\u00e9");
+        let (dir, rel) = setup(&precise);
+        let mut doc = read(dir.path(), &rel).unwrap();
+        let Body::Json { text } = &doc.body else {
+            panic!()
+        };
+        for token in [
+            "12345678901234567890123",
+            "1.50",
+            "0.1000000000000000055511151231257827",
+            "1E2",
+            "caf\\u00e9",
+        ] {
+            assert!(text.contains(token), "{token} in {text}");
+        }
+        let Body::Json { text } = &doc.examples[0].body else {
+            panic!()
+        };
+        assert!(text.contains("98765432109876543210"));
+
+        // Saving without changes leaves the file exactly as it was.
+        save(dir.path(), &rel, &doc).unwrap();
+        let file = || fs::read_to_string(dir.path().join(&rel)).unwrap();
+        assert_eq!(file(), precise);
+
+        // Editing another field keeps every number too.
+        doc.url = "https://example.com/v2".into();
+        save(dir.path(), &rel, &doc).unwrap();
+        assert_eq!(
+            file(),
+            precise.replace("https://example.com", "https://example.com/v2")
+        );
+
+        // A body typed with big numbers is stored as JSON, not as a string.
+        doc.body = Body::Json {
+            text: "{\"n\": 340282366920938463463374607431768211456}".into(),
+        };
+        save(dir.path(), &rel, &doc).unwrap();
+        assert!(file().contains(
+            "\"content\": {\n      \"n\": 340282366920938463463374607431768211456\n    }"
+        ));
+    }
+
+    const UNKNOWN_NESTED: &str = r#"{
+  "id": "r1",
+  "name": "Nested",
+  "method": "POST",
+  "url": "https://example.com",
+  "headers": [
+    { "key": "A", "value": "1", "x-note": "first" },
+    { "key": "B", "value": "2", "x-note": { "big": 12345678901234567890123 } }
+  ],
+  "authentication": { "type": "bearer", "token": "{{t}}", "x-auth": true },
+  "body": {
+    "type": "formUrlEncoded",
+    "content": [{ "key": "f", "value": "v", "x-field": 1 }],
+    "x-body": "keep"
+  },
+  "examples": [
+    { "name": "One", "body": { "type": "json", "content": { "a": 1 } }, "x-example": 1 }
+  ],
+  "variables": [{ "name": "v", "value": "1", "x-var": [1, 2] }],
+  "settings": { "timeoutMs": 5000, "x-retry": 3 }
+}"#;
+
+    #[test]
+    fn unknown_nested_fields_survive_edits() {
+        let (dir, rel) = setup(UNKNOWN_NESTED);
+        let mut doc = read(dir.path(), &rel).unwrap();
+        // Edit values and reorder headers; unknown fields follow their item.
+        doc.headers.reverse();
+        doc.headers[0].value = "22".into();
+        doc.variables[0].value = "2".into();
+        doc.settings.timeout_ms = Some(1000);
+        doc.examples[0].summary = "Edited".into();
+        save(dir.path(), &rel, &doc).unwrap();
+
+        let text = fs::read_to_string(dir.path().join(&rel)).unwrap();
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["headers"][0]["key"], "B");
+        assert_eq!(v["headers"][0]["value"], "22");
+        assert!(text.contains("\"big\": 12345678901234567890123"));
+        assert_eq!(v["headers"][1]["x-note"], "first");
+        assert_eq!(v["authentication"]["x-auth"], true);
+        assert_eq!(v["body"]["x-body"], "keep");
+        assert_eq!(v["body"]["content"][0]["x-field"], 1);
+        assert_eq!(v["examples"][0]["x-example"], 1);
+        assert_eq!(v["examples"][0]["summary"], "Edited");
+        assert_eq!(v["variables"][0]["x-var"], serde_json::json!([1, 2]));
+        assert_eq!(v["settings"]["timeoutMs"], 1000);
+        assert_eq!(v["settings"]["x-retry"], 3);
+
+        // Unknown fields of a different auth or body type don't carry over.
+        doc.auth = crate::auth::Auth::Basic {
+            username: "u".into(),
+            password: "p".into(),
+        };
+        doc.body = Body::Text { text: "hi".into() };
+        save(dir.path(), &rel, &doc).unwrap();
+        let v: Value =
+            serde_json::from_str(&fs::read_to_string(dir.path().join(&rel)).unwrap()).unwrap();
+        assert!(v["authentication"].get("x-auth").is_none());
+        assert!(v["body"].get("x-body").is_none());
     }
 }
