@@ -1,7 +1,10 @@
 import { create } from "zustand";
 import { confirmDialog, ipc, pickFolder, toAppError } from "../lib/ipc";
+import { isUnder, remapPath } from "../lib/http";
 import type {
   AppError,
+  EnvSummary,
+  NewItemKind,
   PanelLayout,
   RecentWorkspace,
   Settings,
@@ -11,13 +14,20 @@ import type {
   WorkspaceWarning,
 } from "../lib/types";
 import { ancestorPaths, baseName, findNode } from "../lib/utils";
+import { docKey, isDocDirty, useDocs, type DocKind } from "./docs";
 import { dirtyKeys, isDirty, useEditors } from "./editors";
 
+export type TabKind = "request" | DocKind;
+
 export interface Tab {
-  /** File tabs use the request's workspace-relative path; scratch tabs use "scratch:<n>". */
+  /**
+   * Request tabs use the file path (or "scratch:<n>"); other tabs use
+   * "container:<path>", "environment:<path>" or "workspace".
+   */
   key: string;
-  /** Workspace-relative file path, or null for a scratch request. */
-  filePath: string | null;
+  kind: TabKind;
+  /** File, container or environment path; null for scratch and workspace tabs. */
+  path: string | null;
 }
 
 /** A folder the user chose that is not yet a workspace. */
@@ -26,6 +36,14 @@ export interface PendingInit {
   suggestedName: string;
   /** Why the dialog was shown: opening an existing folder, or creating a new workspace. */
   reason: "open" | "create";
+}
+
+export interface NamePrompt {
+  title: string;
+  label: string;
+  initial: string;
+  confirmLabel: string;
+  resolve: (name: string | null) => void;
 }
 
 interface AppState {
@@ -40,10 +58,15 @@ interface AppState {
   expanded: Record<string, boolean>;
   /** Tab waiting for the user to save or discard its changes before closing. */
   pendingClose: string | null;
+  /** Bumped whenever something a request inherits may have changed. */
+  contextVersion: number;
 
   paletteOpen: boolean;
   settingsOpen: boolean;
   snippetOpen: boolean;
+  namePrompt: NamePrompt | null;
+  /** Item being moved with the "Move to…" dialog. */
+  moving: string | null;
 
   loadSettings: () => Promise<void>;
   setTheme: (theme: Theme) => Promise<void>;
@@ -58,15 +81,31 @@ interface AppState {
   closeWorkspace: () => Promise<void>;
   removeRecent: (path: string) => Promise<void>;
 
+  selectEnvironment: (path: string | null) => Promise<void>;
+  createEnvironment: () => Promise<void>;
+  deleteEnvironment: (path: string) => Promise<void>;
+
+  createItem: (kind: NewItemKind, parent: string | null) => Promise<void>;
+  renameItem: (path: string) => Promise<void>;
+  duplicateItem: (path: string) => Promise<void>;
+  moveItem: (path: string, parent: string) => Promise<void>;
+  reorderItem: (path: string, direction: "up" | "down") => Promise<void>;
+  deleteItem: (path: string) => Promise<void>;
+  setMoving: (path: string | null) => void;
+
   toggleExpanded: (path: string, open?: boolean) => void;
   openRequest: (path: string) => void;
+  openDoc: (kind: DocKind, path: string | null) => void;
   newScratchRequest: () => void;
   closeTab: (key: string) => void;
   resolvePendingClose: (choice: "save" | "discard" | "cancel") => Promise<void>;
   setActiveTab: (key: string) => void;
+  saveTab: (key: string) => Promise<boolean>;
   saveActive: () => Promise<void>;
+  sendTab: (key: string) => void;
   sendActive: () => void;
 
+  askName: (opts: Omit<NamePrompt, "resolve">) => Promise<string | null>;
   setPaletteOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setSnippetOpen: (open: boolean) => void;
@@ -75,19 +114,36 @@ interface AppState {
 }
 
 /** Tabs and expansion state reset whenever a different workspace is opened. */
-const freshWorkspaceView = { tabs: [] as Tab[], activeTab: null, expanded: {}, pendingClose: null };
+const freshWorkspaceView = { tabs: [] as Tab[], activeTab: null, expanded: {}, pendingClose: null, moving: null };
 
 let scratchCounter = 0;
 
+export function isTabDirty(key: string): boolean {
+  return isDirty(useEditors.getState().editors[key]) || isDocDirty(useDocs.getState().docs[key]);
+}
+
+function dirtyCount(): number {
+  const docs = useDocs.getState().docs;
+  return dirtyKeys(useEditors.getState().editors).length + Object.keys(docs).filter((k) => isDocDirty(docs[k])).length;
+}
+
 /**
- * Asks before an action that would throw away unsaved request edits.
+ * Asks before an action that would throw away unsaved edits.
  * Resolves true if there is nothing to lose or the user agreed.
  */
 export async function confirmDiscardAll(action: string): Promise<boolean> {
-  const count = dirtyKeys(useEditors.getState().editors).length;
+  const count = dirtyCount();
   if (count === 0) return true;
-  const what = count === 1 ? "1 request has" : `${count} requests have`;
+  const what = count === 1 ? "1 tab has" : `${count} tabs have`;
   return confirmDialog(`${what} unsaved changes. ${action} anyway and discard them?`, "Unsaved changes", "Discard changes");
+}
+
+/** The selected environment for the open workspace, if it still exists. */
+export function selectedEnvironment(s: Pick<AppState, "settings" | "workspace">): EnvSummary | null {
+  const ws = s.workspace;
+  if (!ws) return null;
+  const path = s.settings?.selectedEnvironments?.[ws.path];
+  return ws.environments.find((e) => e.path === path) ?? null;
 }
 
 export const useApp = create<AppState>((set, get) => {
@@ -103,15 +159,23 @@ export const useApp = create<AppState>((set, get) => {
     }
   }
 
+  const bump = () => set((s) => ({ contextVersion: s.contextVersion + 1 }));
+
+  function resetEditors() {
+    useEditors.getState().reset();
+    useDocs.getState().reset();
+  }
+
   function showWorkspace(workspace: Workspace, settings?: Settings) {
     const sameWorkspace = get().workspace?.path === workspace.path;
-    if (!sameWorkspace) useEditors.getState().reset();
+    if (!sameWorkspace) resetEditors();
     set({
       workspace,
       ...(settings ? { settings } : {}),
       ...(sameWorkspace ? {} : freshWorkspaceView),
       pendingInit: null,
     });
+    bump();
   }
 
   /** True if switching to `path` would drop the current workspace's tabs. */
@@ -119,6 +183,7 @@ export const useApp = create<AppState>((set, get) => {
 
   function removeTab(key: string) {
     useEditors.getState().remove(key);
+    useDocs.getState().remove(key);
     set((s) => {
       const index = s.tabs.findIndex((t) => t.key === key);
       if (index === -1) return {};
@@ -132,6 +197,42 @@ export const useApp = create<AppState>((set, get) => {
     });
   }
 
+  /** Points tabs, editors and expansion state at an item's new path. */
+  function applyRemap(from: string, to: string) {
+    if (from === to) return;
+    useEditors.getState().remap(from, to);
+    useDocs.getState().remap(from, to);
+    const remapKey = (key: string) => {
+      const sep = key.indexOf(":");
+      if (sep > 0 && !key.startsWith("collections")) {
+        const prefix = key.slice(0, sep + 1);
+        return prefix + remapPath(key.slice(sep + 1), from, to);
+      }
+      return remapPath(key, from, to);
+    };
+    set((s) => ({
+      tabs: s.tabs.map((t) => ({ ...t, key: remapKey(t.key), path: t.path ? remapPath(t.path, from, to) : null })),
+      activeTab: s.activeTab ? remapKey(s.activeTab) : null,
+      pendingClose: s.pendingClose ? remapKey(s.pendingClose) : null,
+      expanded: Object.fromEntries(Object.entries(s.expanded).map(([k, v]) => [remapPath(k, from, to), v])),
+    }));
+  }
+
+  /** Closes every tab for `path` and anything inside it. */
+  function closeTabsUnder(path: string) {
+    for (const t of get().tabs.filter((t) => t.path && isUnder(t.path, path))) removeTab(t.key);
+  }
+
+  function openTab(tab: Tab) {
+    set((s) => ({ tabs: s.tabs.some((t) => t.key === tab.key) ? s.tabs : [...s.tabs, tab], activeTab: tab.key }));
+  }
+
+  const ws = () => {
+    const w = get().workspace;
+    if (!w) throw { kind: "invalidInput", message: "No workspace is open." } satisfies AppError;
+    return w;
+  };
+
   return {
     settings: null,
     workspace: null,
@@ -139,9 +240,11 @@ export const useApp = create<AppState>((set, get) => {
     error: null,
     pendingInit: null,
     ...freshWorkspaceView,
+    contextVersion: 0,
     paletteOpen: false,
     settingsOpen: false,
     snippetOpen: false,
+    namePrompt: null,
 
     loadSettings: () =>
       run(async () => {
@@ -219,22 +322,21 @@ export const useApp = create<AppState>((set, get) => {
         const current = get().workspace;
         if (!current) return;
         const workspace = await ipc.reloadWorkspace(current.path);
-        const editors = useEditors.getState().editors;
         // Drop tabs whose files are gone, unless they hold unsaved edits.
-        const gone = get().tabs.filter(
-          (t) => t.filePath && !findNode(workspace.collections, t.filePath) && !isDirty(editors[t.key]),
-        );
-        for (const t of gone) useEditors.getState().remove(t.key);
-        const tabs = get().tabs.filter((t) => !gone.includes(t));
-        const activeTab = tabs.some((t) => t.key === get().activeTab)
-          ? get().activeTab
-          : (tabs[0]?.key ?? null);
-        set({ workspace, tabs, activeTab });
+        const exists = (t: Tab) => {
+          if (!t.path) return true;
+          if (t.kind === "environment") return workspace.environments.some((e) => e.path === t.path);
+          return !!findNode(workspace.collections, t.path);
+        };
+        const gone = get().tabs.filter((t) => !exists(t) && !isTabDirty(t.key));
+        for (const t of gone) removeTab(t.key);
+        set({ workspace });
+        bump();
       }),
 
     closeWorkspace: async () => {
       if (!(await confirmDiscardAll("Close the workspace"))) return;
-      useEditors.getState().reset();
+      resetEditors();
       set({ workspace: null, ...freshWorkspaceView });
     },
 
@@ -243,25 +345,131 @@ export const useApp = create<AppState>((set, get) => {
         set({ settings: await ipc.removeRecentWorkspace(path) });
       }),
 
+    selectEnvironment: (path) =>
+      run(async () => {
+        const settings = await ipc.updateSettings({
+          selectedEnvironment: { workspacePath: ws().path, environmentPath: path },
+        });
+        set({ settings });
+        bump();
+      }),
+
+    createEnvironment: async () => {
+      const name = await get().askName({ title: "New environment", label: "Name", initial: "", confirmLabel: "Create" });
+      if (!name) return;
+      await run(async () => {
+        const change = await ipc.createEnvironment(ws().path, name);
+        set({ workspace: change.workspace });
+        if (!selectedEnvironment(get())) await get().selectEnvironment(change.path);
+        get().openDoc("environment", change.path);
+      });
+    },
+
+    deleteEnvironment: async (path) => {
+      const env = get().workspace?.environments.find((e) => e.path === path);
+      const ok = await confirmDialog(
+        `Move the environment "${env?.name ?? path}" to the trash? Its secret values are deleted from this computer's credential store.`,
+        "Delete environment",
+        "Move to trash",
+      );
+      if (!ok) return;
+      await run(async () => {
+        const workspace = await ipc.deleteEnvironment(ws().path, path);
+        closeTabsUnder(path);
+        set({ workspace });
+        if (get().settings?.selectedEnvironments?.[workspace.path] === path) await get().selectEnvironment(null);
+        bump();
+      });
+    },
+
+    createItem: async (kind, parent) => {
+      const titles = { collection: "New collection", folder: "New folder", request: "New request" };
+      const name = await get().askName({ title: titles[kind], label: "Name", initial: "", confirmLabel: "Create" });
+      if (!name) return;
+      await run(async () => {
+        const change = await ipc.createItem(ws().path, kind, parent, name);
+        set({ workspace: change.workspace });
+        if (parent) get().toggleExpanded(parent, true);
+        if (kind === "request") get().openRequest(change.path);
+        else get().toggleExpanded(change.path, true);
+      });
+    },
+
+    renameItem: async (path) => {
+      const node = findNode(get().workspace?.collections ?? [], path);
+      const name = await get().askName({ title: "Rename", label: "Name", initial: node?.name ?? "", confirmLabel: "Rename" });
+      if (!name || name === node?.name) return;
+      await run(async () => {
+        const change = await ipc.renameItem(ws().path, path, name);
+        applyRemap(path, change.path);
+        set({ workspace: change.workspace });
+        // Open editors hold the name they loaded; without this, their next
+        // save would write the old name back.
+        useEditors.getState().setName(change.path, name);
+        useDocs.getState().setName(docKey("container", change.path), name);
+        bump();
+      });
+    },
+
+    duplicateItem: (path) =>
+      run(async () => {
+        const change = await ipc.duplicateItem(ws().path, path);
+        set({ workspace: change.workspace });
+        if (change.path.endsWith(".request.json")) get().openRequest(change.path);
+      }),
+
+    moveItem: (path, parent) =>
+      run(async () => {
+        set({ moving: null });
+        const change = await ipc.moveItem(ws().path, path, parent);
+        applyRemap(path, change.path);
+        set({ workspace: change.workspace });
+        get().toggleExpanded(parent, true);
+        bump();
+      }),
+
+    reorderItem: (path, direction) =>
+      run(async () => {
+        set({ workspace: await ipc.reorderItem(ws().path, path, direction) });
+      }),
+
+    deleteItem: async (path) => {
+      const node = findNode(get().workspace?.collections ?? [], path);
+      const what = node?.kind === "request" ? "request" : node?.kind === "folder" ? "folder and everything in it" : "collection and everything in it";
+      const ok = await confirmDialog(`Move the ${what} "${node?.name ?? path}" to the trash?`, "Delete", "Move to trash");
+      if (!ok) return;
+      await run(async () => {
+        const workspace = await ipc.deleteItem(ws().path, path);
+        closeTabsUnder(path);
+        set({ workspace });
+        bump();
+      });
+    },
+
+    setMoving: (moving) => set({ moving }),
+
     toggleExpanded: (path, open) =>
       set((s) => ({ expanded: { ...s.expanded, [path]: open ?? !s.expanded[path] } })),
 
-    openRequest: (path) =>
+    openRequest: (path) => {
       set((s) => {
         const expanded = { ...s.expanded };
         for (const p of ancestorPaths(path)) expanded[p] = true;
-        const tabs = s.tabs.some((t) => t.key === path) ? s.tabs : [...s.tabs, { key: path, filePath: path }];
-        return { tabs, activeTab: path, expanded };
-      }),
+        return { expanded };
+      });
+      openTab({ key: path, kind: "request", path });
+    },
+
+    openDoc: (kind, path) => openTab({ key: docKey(kind, path), kind, path }),
 
     newScratchRequest: () => {
       const key = `scratch:${++scratchCounter}`;
       useEditors.getState().openScratch(key);
-      set((s) => ({ tabs: [...s.tabs, { key, filePath: null }], activeTab: key }));
+      openTab({ key, kind: "request", path: null });
     },
 
     closeTab: (key) => {
-      if (isDirty(useEditors.getState().editors[key])) {
+      if (isTabDirty(key)) {
         set({ pendingClose: key, activeTab: key });
         return;
       }
@@ -276,28 +484,73 @@ export const useApp = create<AppState>((set, get) => {
         return;
       }
       if (choice === "save") {
-        const workspace = get().workspace;
-        const saved = workspace ? await useEditors.getState().save(key, workspace.path) : false;
-        if (!saved) {
-          // Keep the tab open; the editor shows the save error.
-          set({ pendingClose: null });
-          return;
-        }
+        set({ pendingClose: null });
+        if (!(await get().saveTab(key))) return; // the editor shows the error
+        const current = get().tabs.find((t) => t.key === key) ? key : get().activeTab;
+        if (current) removeTab(current);
+        return;
       }
       removeTab(key);
     },
 
     setActiveTab: (key) => set({ activeTab: key }),
 
+    saveTab: async (key) => {
+      const workspace = get().workspace;
+      const tab = get().tabs.find((t) => t.key === key);
+      if (!workspace || !tab) return false;
+      if (tab.kind === "request") {
+        const ok = await useEditors.getState().save(key, workspace.path);
+        if (ok) {
+          // The tree shows request names and methods.
+          set({ workspace: await ipc.reloadWorkspace(workspace.path) });
+          bump();
+        }
+        return ok;
+      }
+      const result = await useDocs.getState().save(key, workspace.path);
+      if (!result.ok) return false;
+      if (result.newPath && tab.path) applyRemap(tab.path, result.newPath);
+      set({ workspace: result.workspace ?? (await ipc.reloadWorkspace(workspace.path)) });
+      if (tab.kind === "environment" && result.newPath && tab.path === get().settings?.selectedEnvironments?.[workspace.path]) {
+        await get().selectEnvironment(result.newPath);
+      }
+      bump();
+      return true;
+    },
+
     saveActive: async () => {
-      const { activeTab, workspace } = get();
-      if (activeTab && workspace) await useEditors.getState().save(activeTab, workspace.path);
+      const { activeTab } = get();
+      if (activeTab) await get().saveTab(activeTab);
+    },
+
+    sendTab: (key) => {
+      const workspace = get().workspace;
+      if (!workspace) return;
+      void useEditors.getState().send(key, {
+        workspacePath: workspace.path,
+        environmentPath: selectedEnvironment(get())?.path ?? null,
+      });
     },
 
     sendActive: () => {
       const { activeTab } = get();
-      if (activeTab) void useEditors.getState().send(activeTab);
+      if (activeTab && get().tabs.find((t) => t.key === activeTab)?.kind === "request") get().sendTab(activeTab);
     },
+
+    askName: (opts) =>
+      new Promise((resolve) => {
+        get().namePrompt?.resolve(null);
+        set({
+          namePrompt: {
+            ...opts,
+            resolve: (name) => {
+              set({ namePrompt: null });
+              resolve(name?.trim() ? name.trim() : null);
+            },
+          },
+        });
+      }),
 
     setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
     setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
@@ -311,11 +564,13 @@ export const useApp = create<AppState>((set, get) => {
 // identity, so a fresh `[]` on every call causes an infinite render loop.
 const NO_RECENT: RecentWorkspace[] = [];
 const NO_WARNINGS: WorkspaceWarning[] = [];
+const NO_ENVIRONMENTS: EnvSummary[] = [];
 
 export const selectRecent = (s: AppState) => s.settings?.recentWorkspaces ?? NO_RECENT;
 export const selectWarnings = (s: AppState) => s.workspace?.warnings ?? NO_WARNINGS;
+export const selectEnvironments = (s: AppState) => s.workspace?.environments ?? NO_ENVIRONMENTS;
 
-/** Looks up the tree node for a file path, or `null` if it has disappeared. */
+/** Looks up the tree node for a path, or `null` if it has disappeared. */
 export function nodeForPath(workspace: Workspace | null, path: string | null): TreeNode | null {
   if (!workspace || !path) return null;
   return findNode(workspace.collections, path);

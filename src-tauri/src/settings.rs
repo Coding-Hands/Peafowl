@@ -41,6 +41,9 @@ pub struct Settings {
     pub theme: Theme,
     pub recent_workspaces: Vec<RecentWorkspace>,
     pub panel_layouts: PanelLayouts,
+    /// Selected environment (workspace-relative path) per workspace path.
+    /// Local only: which environment you use is not shared through Git.
+    pub selected_environments: BTreeMap<String, String>,
 }
 
 /// Fields the frontend may change directly. Recent workspaces are managed by
@@ -50,6 +53,15 @@ pub struct Settings {
 pub struct SettingsPatch {
     pub theme: Option<Theme>,
     pub panel_layout: Option<PanelLayoutPatch>,
+    pub selected_environment: Option<EnvironmentSelection>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvironmentSelection {
+    pub workspace_path: String,
+    /// None selects "No environment".
+    pub environment_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -93,6 +105,16 @@ impl SettingsStore {
             }
             if let Some(PanelLayoutPatch { group_id, layout }) = patch.panel_layout {
                 s.panel_layouts.insert(group_id, layout);
+            }
+            if let Some(sel) = patch.selected_environment {
+                match sel.environment_path {
+                    Some(env) => {
+                        s.selected_environments.insert(sel.workspace_path, env);
+                    }
+                    None => {
+                        s.selected_environments.remove(&sel.workspace_path);
+                    }
+                }
             }
         })
     }
@@ -176,11 +198,19 @@ mod tests {
                     group_id: "main".into(),
                     layout: BTreeMap::from([("sidebar".into(), 25.0), ("content".into(), 75.0)]),
                 }),
+                selected_environment: Some(EnvironmentSelection {
+                    workspace_path: "/ws".into(),
+                    environment_path: Some("environments/Dev.json".into()),
+                }),
             })
             .unwrap();
         let reloaded = SettingsStore::load(dir.path().join("settings.json")).get();
         assert_eq!(reloaded.theme, Theme::Dark);
         assert_eq!(reloaded.panel_layouts["main"]["sidebar"], 25.0);
+        assert_eq!(
+            reloaded.selected_environments["/ws"],
+            "environments/Dev.json"
+        );
     }
 
     #[test]

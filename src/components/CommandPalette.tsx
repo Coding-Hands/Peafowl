@@ -12,10 +12,12 @@ import {
   Save,
   Send,
   Settings,
+  Settings2,
+  SlidersHorizontal,
   Sun,
   X,
 } from "lucide-react";
-import { selectRecent, useApp } from "../store/app";
+import { selectEnvironments, selectRecent, selectedEnvironment, useApp } from "../store/app";
 import type { TreeNode } from "../lib/types";
 import { methodClass, methodLabel, shortcutLabel } from "../lib/utils";
 
@@ -32,7 +34,9 @@ export function CommandPalette() {
   const setOpen = useApp((s) => s.setPaletteOpen);
   const workspace = useApp((s) => s.workspace);
   const recent = useApp(selectRecent);
-  const activeTab = useApp((s) => s.activeTab);
+  const activeKind = useApp((s) => s.tabs.find((t) => t.key === s.activeTab)?.kind ?? null);
+  const environments = useApp(selectEnvironments);
+  const currentEnv = useApp((s) => selectedEnvironment(s)?.path ?? null);
   const actions = useApp.getState();
 
   const requests = useMemo(
@@ -86,7 +90,7 @@ export function CommandPalette() {
             <Item icon={<Plus className="size-4" />} onSelect={run(actions.newScratchRequest)} hint={shortcutLabel("Mod+N")}>
               New request
             </Item>
-            {activeTab && (
+            {activeKind === "request" && (
               <>
                 <Item icon={<Send className="size-4" />} onSelect={run(actions.sendActive)} hint={shortcutLabel("Mod+Enter")}>
                   Send request
@@ -102,7 +106,46 @@ export function CommandPalette() {
           </Command.Group>
         )}
 
+        {workspace && (
+          <Command.Group heading="Environment" className={groupClass}>
+            {environments.map((env) => (
+              <Item
+                key={env.path}
+                value={`environment use ${env.name}`}
+                icon={<SlidersHorizontal className="size-4" />}
+                onSelect={run(() => actions.selectEnvironment(env.path))}
+                hint={currentEnv === env.path ? "in use" : undefined}
+              >
+                Use environment: {env.name}
+              </Item>
+            ))}
+            {currentEnv && (
+              <>
+                <Item icon={<SlidersHorizontal className="size-4" />} onSelect={run(() => actions.openDoc("environment", currentEnv))}>
+                  Edit current environment
+                </Item>
+                <Item icon={<X className="size-4" />} onSelect={run(() => actions.selectEnvironment(null))}>
+                  Stop using an environment
+                </Item>
+              </>
+            )}
+            <Item icon={<Plus className="size-4" />} onSelect={run(actions.createEnvironment)}>
+              New environment…
+            </Item>
+          </Command.Group>
+        )}
+
         <Command.Group heading="Workspace" className={groupClass}>
+          {workspace && (
+            <>
+              <Item icon={<Plus className="size-4" />} onSelect={run(() => actions.createItem("collection", null))}>
+                New collection…
+              </Item>
+              <Item icon={<Settings2 className="size-4" />} onSelect={run(() => actions.openDoc("workspace", null))}>
+                Workspace settings and variables
+              </Item>
+            </>
+          )}
           <Item icon={<FolderOpen className="size-4" />} onSelect={run(actions.openWorkspaceWithPicker)}>
             Open workspace…
           </Item>

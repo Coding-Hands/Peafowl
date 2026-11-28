@@ -43,7 +43,7 @@ export function InitWorkspaceDialog() {
           <label className="flex flex-col gap-1.5">
             <span className="font-medium">Workspace name</span>
             <input
-              autoFocus
+              data-autofocus
               value={name}
               maxLength={200}
               onChange={(e) => setName(e.target.value)}

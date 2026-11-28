@@ -5,19 +5,23 @@
 //! edit is preserved byte-for-byte in meaning, including unknown fields from
 //! newer versions.
 
-use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
-use crate::fsutil::{to_pretty_json, write_atomic};
-use crate::workspace::{COLLECTIONS_DIR, REQUEST_SUFFIX, SUPPORTED_FORMAT_VERSION};
+use crate::fsutil::{read_object, to_json, write_merged};
+pub use crate::model::KeyValue;
+use crate::model::{
+    Variable, is_true, list_field, set_or_remove, str_field, validate_variable_names, yes,
+};
+pub use crate::paths::resolve_request_path;
+use crate::workspace::{REQUEST_SUFFIX, SUPPORTED_FORMAT_VERSION};
 
 /// Key order for request files. Unknown keys follow, in their existing order.
-const CANONICAL_KEYS: &[&str] = &[
+pub const REQUEST_KEYS: &[&str] = &[
     "formatVersion",
     "id",
     "name",
@@ -28,30 +32,13 @@ const CANONICAL_KEYS: &[&str] = &[
     "headers",
     "authentication",
     "body",
+    "variables",
     "settings",
 ];
 
 // ---------------------------------------------------------------------------
 // Editor model (IPC)
 // ---------------------------------------------------------------------------
-
-fn yes() -> bool {
-    true
-}
-fn is_true(b: &bool) -> bool {
-    *b
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct KeyValue {
-    #[serde(default)]
-    pub key: String,
-    #[serde(default)]
-    pub value: String,
-    #[serde(default = "yes", skip_serializing_if = "is_true")]
-    pub enabled: bool,
-}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -128,13 +115,15 @@ impl RequestSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestDoc {
-    /// Read-only in M2; generated on first save if missing.
+    /// Read-only; generated on first save if missing.
     pub id: Option<String>,
     pub name: String,
+    pub description: String,
     pub method: String,
     pub url: String,
     pub headers: Vec<KeyValue>,
     pub body: Body,
+    pub variables: Vec<Variable>,
     pub settings: RequestSettings,
 }
 
@@ -261,57 +250,9 @@ fn minify_json(text: &str) -> String {
     out
 }
 
-fn to_json<T: Serialize>(value: &T) -> AppResult<Value> {
-    serde_json::to_value(value).map_err(|e| AppError::InvalidInput(e.to_string()))
-}
-
-// ---------------------------------------------------------------------------
-// Paths
-// ---------------------------------------------------------------------------
-
-/// Resolves a workspace-relative request path, refusing anything that could
-/// escape the workspace's `collections/` folder.
-pub fn resolve_request_path(workspace: &Path, rel: &str) -> AppResult<PathBuf> {
-    let rel_path = Path::new(rel);
-    let invalid =
-        || AppError::InvalidInput(format!("Not a request path inside this workspace: {rel}"));
-    if rel_path.is_absolute()
-        || !rel.ends_with(REQUEST_SUFFIX)
-        || rel_path
-            .components()
-            .any(|c| !matches!(c, Component::Normal(_)))
-        || rel_path.components().next() != Some(Component::Normal(COLLECTIONS_DIR.as_ref()))
-    {
-        return Err(invalid());
-    }
-    let full = workspace.join(rel_path);
-    // Defence in depth against symlinks/junctions pointing outside.
-    let root = fs::canonicalize(workspace.join(COLLECTIONS_DIR))?;
-    let real = fs::canonicalize(&full)?;
-    if !real.starts_with(&root) {
-        return Err(invalid());
-    }
-    Ok(full)
-}
-
 // ---------------------------------------------------------------------------
 // Read / save
 // ---------------------------------------------------------------------------
-
-fn read_object(path: &Path) -> AppResult<Map<String, Value>> {
-    let text = fs::read_to_string(path)?;
-    match serde_json::from_str::<Value>(&text) {
-        Ok(Value::Object(map)) => Ok(map),
-        Ok(_) => Err(AppError::InvalidInput(format!(
-            "{} must contain a JSON object.",
-            path.display()
-        ))),
-        Err(source) => Err(AppError::Json {
-            path: path.display().to_string(),
-            source,
-        }),
-    }
-}
 
 fn check_version(map: &Map<String, Value>) -> AppResult<()> {
     if let Some(v) = map.get("formatVersion").and_then(Value::as_u64)
@@ -325,20 +266,12 @@ fn check_version(map: &Map<String, Value>) -> AppResult<()> {
     Ok(())
 }
 
-fn str_field(map: &Map<String, Value>, key: &str) -> Option<String> {
-    map.get(key).and_then(Value::as_str).map(str::to_string)
-}
-
 pub fn read(workspace: &Path, rel: &str) -> AppResult<RequestDoc> {
     let path = resolve_request_path(workspace, rel)?;
     let map = read_object(&path)?;
     check_version(&map)?;
 
-    let headers = match map.get("headers") {
-        None | Some(Value::Null) => vec![],
-        Some(v) => serde_json::from_value(v.clone())
-            .map_err(|e| AppError::InvalidInput(format!("Invalid headers: {e}")))?,
-    };
+    let headers = list_field(&map, "headers")?;
     let settings = match map.get("settings") {
         None | Some(Value::Null) => RequestSettings::default(),
         Some(v) => serde_json::from_value(v.clone())
@@ -356,19 +289,20 @@ pub fn read(workspace: &Path, rel: &str) -> AppResult<RequestDoc> {
         name: str_field(&map, "name")
             .filter(|n| !n.trim().is_empty())
             .unwrap_or(stem),
+        description: str_field(&map, "description").unwrap_or_default(),
         method: str_field(&map, "method")
             .map(|m| m.to_ascii_uppercase())
             .unwrap_or_else(|| "GET".into()),
         url: str_field(&map, "url").unwrap_or_default(),
         headers,
         body: body_from_disk(map.get("body"))?,
+        variables: list_field(&map, "variables")?,
         settings,
     })
 }
 
 /// Saves the editable fields of `doc` into an existing request file. Fields
-/// this version doesn't edit (description, order, authentication, unknown
-/// keys) are kept. Returns the document as saved (with an ID if one was
+/// this version doesn't edit (order, authentication, unknown keys) are kept. Returns the document as saved (with an ID if one was
 /// generated).
 pub fn save(workspace: &Path, rel: &str, doc: &RequestDoc) -> AppResult<RequestDoc> {
     let path = resolve_request_path(workspace, rel)?;
@@ -397,11 +331,19 @@ pub fn save(workspace: &Path, rel: &str, doc: &RequestDoc) -> AppResult<RequestD
     );
     owned.insert("url".into(), Value::String(doc.url.clone()));
     let mut remove: Vec<&str> = vec![];
-    if doc.headers.is_empty() {
-        remove.push("headers");
-    } else {
-        owned.insert("headers".into(), to_json(&doc.headers)?);
-    }
+    set_or_remove(
+        &mut owned,
+        &mut remove,
+        "description",
+        Value::String(doc.description.trim_end().to_string()),
+    );
+    set_or_remove(&mut owned, &mut remove, "headers", to_json(&doc.headers)?);
+    set_or_remove(
+        &mut owned,
+        &mut remove,
+        "variables",
+        to_json(&doc.variables)?,
+    );
     match body_to_disk(&doc.body)? {
         Some(v) => {
             owned.insert("body".into(), v);
@@ -414,24 +356,7 @@ pub fn save(workspace: &Path, rel: &str, doc: &RequestDoc) -> AppResult<RequestD
         owned.insert("settings".into(), to_json(&doc.settings)?);
     }
 
-    // Canonical keys first (owned value if we set it, else the existing one),
-    // then unknown keys in their original order.
-    let mut out = Map::new();
-    for key in CANONICAL_KEYS {
-        if remove.contains(key) {
-            continue;
-        }
-        if let Some(v) = owned.get(*key).or_else(|| existing.get(*key)) {
-            out.insert((*key).to_string(), v.clone());
-        }
-    }
-    for (key, value) in &existing {
-        if !CANONICAL_KEYS.contains(&key.as_str()) {
-            out.insert(key.clone(), value.clone());
-        }
-    }
-
-    write_atomic(&path, &to_pretty_json(&Value::Object(out))?)?;
+    write_merged(&path, &existing, owned, &remove, REQUEST_KEYS)?;
     read(workspace, rel)
 }
 
@@ -442,6 +367,7 @@ fn validate(doc: &RequestDoc) -> AppResult<()> {
         ));
     }
     let method = doc.method.trim();
+    validate_variable_names(doc.variables.iter().map(|v| v.name.as_str()))?;
     if method.is_empty()
         || !method
             .bytes()
@@ -457,6 +383,7 @@ fn validate(doc: &RequestDoc) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn setup(contents: &str) -> (tempfile::TempDir, String) {
         let dir = tempfile::tempdir().unwrap();
@@ -652,7 +579,10 @@ mod tests {
             "collections/Orders/Create.json",
         ] {
             assert!(
-                matches!(read(dir.path(), bad), Err(AppError::InvalidInput(_))),
+                matches!(
+                    read(dir.path(), bad),
+                    Err(AppError::InvalidInput(_) | AppError::NotFound(_))
+                ),
                 "{bad}"
             );
         }

@@ -3,7 +3,9 @@ import { Group, Panel, Separator } from "react-resizable-panels";
 import { useApp } from "./store/app";
 import { useCloseGuard, useGlobalShortcuts, useThemeClass } from "./hooks";
 import { CloseTabDialog } from "./components/CloseTabDialog";
-import { CollectionTree } from "./components/CollectionTree";
+import { MoveDialog } from "./components/MoveDialog";
+import { NamePromptDialog } from "./components/NamePromptDialog";
+import { Sidebar } from "./components/Sidebar";
 import { SnippetDialog } from "./components/SnippetDialog";
 import { CommandPalette } from "./components/CommandPalette";
 import { ErrorBanner } from "./components/ErrorBanner";
@@ -41,6 +43,8 @@ export default function App() {
       <InitWorkspaceDialog />
       <SnippetDialog />
       <CloseTabDialog />
+      <NamePromptDialog />
+      <MoveDialog />
     </div>
   );
 }
@@ -60,7 +64,7 @@ function WorkspaceView() {
       className="h-full"
     >
       <Panel id="sidebar" defaultSize="22" minSize={180} maxSize="45" className="bg-surface">
-        <CollectionTree />
+        <Sidebar />
       </Panel>
       <Separator />
       <Panel id="content" minSize="40">

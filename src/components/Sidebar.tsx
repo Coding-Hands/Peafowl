@@ -1,0 +1,410 @@
+import { useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  Layers,
+  MoreHorizontal,
+  Plus,
+  Settings2,
+  SlidersHorizontal,
+  TriangleExclamationPoint,
+} from "lucide-react";
+import { selectedEnvironment, selectEnvironments, selectWarnings, useApp } from "../store/app";
+import { docKey } from "../store/docs";
+import type { EnvSummary, TreeNode } from "../lib/types";
+import { cn, methodClass, methodLabel } from "../lib/utils";
+import { ContextMenu, type MenuEntry } from "./ContextMenu";
+import { IconButton } from "./ui";
+
+const INDENT_PX = 12;
+
+interface MenuState {
+  x: number;
+  y: number;
+  entries: MenuEntry[];
+  label: string;
+}
+
+export function Sidebar() {
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  return (
+    <div className="flex h-full flex-col">
+      <CollectionTree openMenu={setMenu} />
+      <EnvironmentList openMenu={setMenu} />
+      <WarningsFooter />
+      {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
+    </div>
+  );
+}
+
+function SectionHeader({ title, children }: { title: string; children?: React.ReactNode }) {
+  return (
+    <div className="flex h-9 shrink-0 items-center gap-1 pr-1.5 pl-3">
+      <h2 className="flex-1 text-xs font-semibold tracking-wide text-muted uppercase">{title}</h2>
+      {children}
+    </div>
+  );
+}
+
+/** Menu entries for a tree node. */
+function nodeMenu(node: TreeNode): MenuEntry[] {
+  const a = useApp.getState();
+  {
+    const isRequest = node.kind === "request";
+    return [
+      ...(isRequest
+        ? [{ label: "Open", onSelect: () => a.openRequest(node.path) }]
+        : [
+            { label: "New request", onSelect: () => a.createItem("request", node.path) },
+            { label: "New folder", onSelect: () => a.createItem("folder", node.path) },
+            { separator: true as const },
+            { label: "Settings…", onSelect: () => a.openDoc("container", node.path) },
+          ]),
+      { label: "Rename…", shortcut: "F2", onSelect: () => a.renameItem(node.path) },
+      { label: "Duplicate", onSelect: () => a.duplicateItem(node.path) },
+      ...(node.kind === "collection" ? [] : [{ label: "Move to…", onSelect: () => a.setMoving(node.path) }]),
+      { label: "Move up", shortcut: "Alt+↑", onSelect: () => a.reorderItem(node.path, "up") },
+      { label: "Move down", shortcut: "Alt+↓", onSelect: () => a.reorderItem(node.path, "down") },
+      { separator: true as const },
+      { label: "Move to trash", shortcut: "Del", danger: true, onSelect: () => a.deleteItem(node.path) },
+    ];
+  }
+}
+
+/**
+ * Collection navigation, following the WAI-ARIA tree pattern: Up/Down move,
+ * Right expands or enters, Left collapses or goes to the parent, Enter opens,
+ * Home/End jump to the ends. F2 renames, Delete trashes, Alt+Up/Down
+ * reorders, Shift+F10 or the Menu key opens the context menu.
+ */
+function CollectionTree({ openMenu }: { openMenu: (m: MenuState) => void }) {
+  const workspace = useApp((s) => s.workspace);
+  const createItem = useApp((s) => s.createItem);
+  const openDoc = useApp((s) => s.openDoc);
+  const ref = useRef<HTMLDivElement>(null);
+  if (!workspace) return null;
+
+  const showMenu = (node: TreeNode, x: number, y: number) =>
+    openMenu({ x, y, entries: nodeMenu(node), label: `${node.name} actions` });
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(ref.current?.querySelectorAll<HTMLElement>("[data-tree-item]") ?? []);
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    if (index === -1) return;
+    const current = items[index];
+    const path = current.dataset.path!;
+    const a = useApp.getState();
+    const focus = (el: HTMLElement | undefined) => {
+      if (!el) return;
+      e.preventDefault();
+      el.focus();
+    };
+    const refocus = (p: string) =>
+      requestAnimationFrame(() => ref.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(p)}"]`)?.focus());
+
+    if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      void a.reorderItem(path, e.key === "ArrowUp" ? "up" : "down").then(() => refocus(path));
+      return;
+    }
+    if (e.key === "F2") {
+      e.preventDefault();
+      void a.renameItem(path);
+      return;
+    }
+    if (e.key === "Delete") {
+      e.preventDefault();
+      void a.deleteItem(path);
+      return;
+    }
+    if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+      e.preventDefault();
+      const r = current.getBoundingClientRect();
+      const node = findIn(workspace.collections, path);
+      if (node) showMenu(node, r.left + 24, r.bottom);
+      return;
+    }
+
+    switch (e.key) {
+      case "ArrowDown":
+        return focus(items[index + 1]);
+      case "ArrowUp":
+        return focus(items[index - 1]);
+      case "Home":
+        return focus(items[0]);
+      case "End":
+        return focus(items[items.length - 1]);
+      case "ArrowRight":
+        if (current.getAttribute("aria-expanded") === "false") {
+          e.preventDefault();
+          current.click();
+        } else if (current.getAttribute("aria-expanded") === "true") {
+          focus(items[index + 1]);
+        }
+        return;
+      case "ArrowLeft": {
+        if (current.getAttribute("aria-expanded") === "true") {
+          e.preventDefault();
+          current.click();
+          return;
+        }
+        const parent = current.dataset.parent;
+        if (parent) focus(items.find((el) => el.dataset.path === parent));
+        return;
+      }
+    }
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <SectionHeader title="Collections">
+        <IconButton label="Workspace settings" onClick={() => openDoc("workspace", null)}>
+          <Settings2 className="size-3.5" />
+        </IconButton>
+        <IconButton label="New collection" onClick={() => createItem("collection", null)}>
+          <Plus className="size-4" />
+        </IconButton>
+      </SectionHeader>
+      <div
+        ref={ref}
+        role="tree"
+        aria-label="Collections"
+        onKeyDown={onKeyDown}
+        onContextMenu={(e) => {
+          if (e.target === e.currentTarget) {
+            e.preventDefault();
+            openMenu({
+              x: e.clientX,
+              y: e.clientY,
+              label: "Collections actions",
+              entries: [{ label: "New collection", onSelect: () => createItem("collection", null) }],
+            });
+          }
+        }}
+        className="min-h-0 flex-1 overflow-auto pb-2"
+      >
+        {workspace.collections.length === 0 ? (
+          <div className="px-3 py-2 text-muted">
+            <p>No collections yet.</p>
+            <button type="button" onClick={() => createItem("collection", null)} className="mt-1 text-accent hover:underline">
+              Create a collection
+            </button>
+          </div>
+        ) : (
+          workspace.collections.map((node) => (
+            <TreeItem
+              key={node.path}
+              node={node}
+              depth={0}
+              parent={null}
+              onMenu={(n, e) => {
+                e.preventDefault();
+                showMenu(n, e.clientX, e.clientY);
+              }}
+            />
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+function findIn(nodes: TreeNode[], path: string): TreeNode | null {
+  for (const n of nodes) {
+    if (n.path === path) return n;
+    const hit = findIn(n.children, path);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function TreeItem({
+  node,
+  depth,
+  parent,
+  onMenu,
+}: {
+  node: TreeNode;
+  depth: number;
+  parent: string | null;
+  onMenu: (node: TreeNode, e: MouseEvent) => void;
+}) {
+  const expanded = useApp((s) => !!s.expanded[node.path]);
+  const isActive = useApp((s) => s.activeTab === node.path || s.activeTab === docKey("container", node.path));
+  const toggleExpanded = useApp((s) => s.toggleExpanded);
+  const openRequest = useApp((s) => s.openRequest);
+  const isContainer = node.kind !== "request";
+
+  return (
+    <div role="none">
+      <div className="group relative">
+        <button
+          type="button"
+          role="treeitem"
+          data-tree-item
+          data-path={node.path}
+          data-parent={parent ?? undefined}
+          aria-expanded={isContainer ? expanded : undefined}
+          aria-selected={isActive}
+          aria-level={depth + 1}
+          title={node.url ?? node.name}
+          onClick={() => (isContainer ? toggleExpanded(node.path) : openRequest(node.path))}
+          onContextMenu={(e) => onMenu(node, e)}
+          style={{ paddingLeft: 8 + depth * INDENT_PX }}
+          className={cn(
+            "flex h-7 w-full items-center gap-1.5 pr-7 text-left hover:bg-hover",
+            isActive && "bg-hover text-fg",
+          )}
+        >
+          {isContainer ? (
+            <>
+              {expanded ? (
+                <ChevronDown className="size-3.5 shrink-0 text-muted" />
+              ) : (
+                <ChevronRight className="size-3.5 shrink-0 text-muted" />
+              )}
+              {node.kind === "collection" ? (
+                <Layers className="size-3.5 shrink-0 text-muted" />
+              ) : (
+                <Folder className="size-3.5 shrink-0 text-muted" />
+              )}
+            </>
+          ) : (
+            <span className={cn("w-10 shrink-0 text-right font-mono text-[10px] font-semibold", methodClass(node.method))}>
+              {methodLabel(node.method)}
+            </span>
+          )}
+          <span className="truncate">{node.name}</span>
+        </button>
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={`${node.name} actions`}
+          onClick={(e) => onMenu(node, e)}
+          className="absolute top-1 right-1 hidden size-5 items-center justify-center rounded text-muted group-hover:flex hover:bg-raised hover:text-fg"
+        >
+          <MoreHorizontal className="size-3.5" />
+        </button>
+      </div>
+      {isContainer && expanded && (
+        <div role="group">
+          {node.children.length === 0 ? (
+            <div className="h-7 pr-2 leading-7 text-muted italic" style={{ paddingLeft: 8 + (depth + 1) * INDENT_PX + 20 }}>
+              Empty
+            </div>
+          ) : (
+            node.children.map((child) => (
+              <TreeItem key={child.path} node={child} depth={depth + 1} parent={node.path} onMenu={onMenu} />
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function EnvironmentList({ openMenu }: { openMenu: (m: MenuState) => void }) {
+  const environments = useApp(selectEnvironments);
+  const selected = useApp((s) => selectedEnvironment(s)?.path ?? null);
+  const activeTab = useApp((s) => s.activeTab);
+  const a = useApp.getState();
+
+  const menuFor = (env: EnvSummary): MenuEntry[] => [
+    { label: "Edit", onSelect: () => a.openDoc("environment", env.path) },
+    selected === env.path
+      ? { label: "Stop using this environment", onSelect: () => a.selectEnvironment(null) }
+      : { label: "Use this environment", onSelect: () => a.selectEnvironment(env.path) },
+    { separator: true },
+    { label: "Move to trash", danger: true, onSelect: () => a.deleteEnvironment(env.path) },
+  ];
+
+  return (
+    <section aria-label="Environments" className="flex max-h-[40%] shrink-0 flex-col border-t border-line">
+      <SectionHeader title="Environments">
+        <IconButton label="New environment" onClick={() => a.createEnvironment()}>
+          <Plus className="size-4" />
+        </IconButton>
+      </SectionHeader>
+      <ul className="min-h-0 overflow-auto pb-2">
+        {environments.length === 0 && (
+          <li className="px-3 pb-1 text-muted">
+            No environments.{" "}
+            <button type="button" onClick={() => a.createEnvironment()} className="text-accent hover:underline">
+              Create one
+            </button>
+          </li>
+        )}
+        {environments.map((env) => (
+          <li key={env.path} className="group relative">
+            <button
+              type="button"
+              onClick={() => a.openDoc("environment", env.path)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                openMenu({ x: e.clientX, y: e.clientY, entries: menuFor(env), label: `${env.name} actions` });
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+                  e.preventDefault();
+                  const r = e.currentTarget.getBoundingClientRect();
+                  openMenu({ x: r.left + 24, y: r.bottom, entries: menuFor(env), label: `${env.name} actions` });
+                }
+              }}
+              className={cn(
+                "flex h-7 w-full items-center gap-1.5 pr-7 pl-3 text-left hover:bg-hover",
+                activeTab === docKey("environment", env.path) && "bg-hover",
+              )}
+            >
+              <SlidersHorizontal className="size-3.5 shrink-0 text-muted" />
+              <span className="truncate">{env.name}</span>
+              {selected === env.path && (
+                <Check className="ml-auto size-3.5 shrink-0 text-ok" aria-label="In use" />
+              )}
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={`${env.name} actions`}
+              onClick={(e) => openMenu({ x: e.clientX, y: e.clientY, entries: menuFor(env), label: `${env.name} actions` })}
+              className="absolute top-1 right-1 hidden size-5 items-center justify-center rounded text-muted group-hover:flex hover:bg-raised hover:text-fg"
+            >
+              <MoreHorizontal className="size-3.5" />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function WarningsFooter() {
+  const warnings = useApp(selectWarnings);
+  const [open, setOpen] = useState(false);
+  if (warnings.length === 0) return null;
+
+  return (
+    <div className="shrink-0 border-t border-line">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex h-8 w-full items-center gap-1.5 px-3 text-left text-warn hover:bg-hover"
+      >
+        <TriangleExclamationPoint className="size-3.5" />
+        {warnings.length} {warnings.length === 1 ? "warning" : "warnings"}
+      </button>
+      {open && (
+        <ul className="selectable max-h-48 overflow-auto px-3 pb-2 text-xs">
+          {warnings.map((w, i) => (
+            <li key={i} className="py-1">
+              <div className="truncate font-mono text-muted">{w.path}</div>
+              <div>{w.message}</div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

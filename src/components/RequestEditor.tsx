@@ -7,20 +7,23 @@ import {
   defaultContentType,
   formatJson,
   hasHeader,
+  isEnabled,
   joinUrl,
+  previewResolve,
   splitUrl,
   variablesIn,
 } from "../lib/http";
 import { pickFile } from "../lib/ipc";
 import type { Body, BodyType, RequestDoc, RequestSettings } from "../lib/types";
 import { cn, methodClass, shortcutLabel } from "../lib/utils";
-import { useApp } from "../store/app";
+import { selectedEnvironment, useApp } from "../store/app";
 import { isDirty, useEditors, type Editor } from "../store/editors";
 import { CodeEditor } from "./CodeEditor";
 import { KeyValueTable } from "./KeyValueTable";
+import { VariablesTable, variableProblems } from "./VariablesTable";
 import { Button, IconButton } from "./ui";
 
-type Section = "params" | "headers" | "body" | "settings";
+type Section = "params" | "headers" | "body" | "vars" | "docs" | "settings";
 
 export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Editor }) {
   const update = useEditors((s) => s.update);
@@ -31,16 +34,24 @@ export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Edit
   const params = splitUrl(draft.url).params;
   const enabledHeaders = draft.headers.filter((h) => h.enabled !== false && h.key).length;
   const settingsChanged = Object.keys(draft.settings).length > 0;
+  const inherited = editor.inspection?.inheritedHeaders.length ?? 0;
   const sections: { id: Section; label: string; badge?: string }[] = [
     { id: "params", label: "Params", badge: params.length ? String(params.length) : undefined },
-    { id: "headers", label: "Headers", badge: enabledHeaders ? String(enabledHeaders) : undefined },
+    {
+      id: "headers",
+      label: "Headers",
+      badge: enabledHeaders || inherited ? `${enabledHeaders}${inherited ? ` + ${inherited}` : ""}` : undefined,
+    },
     { id: "body", label: "Body", badge: draft.body.type === "none" ? undefined : BODY_LABELS[draft.body.type] },
+    { id: "vars", label: "Vars", badge: draft.variables.length ? String(draft.variables.length) : undefined },
+    { id: "docs", label: "Docs", badge: draft.description.trim() ? "•" : undefined },
     { id: "settings", label: "Settings", badge: settingsChanged ? "•" : undefined },
   ];
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <RequestBar tabKey={tabKey} editor={editor} />
+      <ResolvedUrl editor={editor} />
       <Notices editor={editor} />
       <div role="tablist" aria-label="Request sections" className="flex shrink-0 gap-1 border-b border-line px-3">
         {sections.map((s) => (
@@ -82,10 +93,27 @@ export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Edit
               keyPlaceholder="Header"
               onChange={(headers) => set((d) => ({ ...d, headers }))}
             />
+            <InheritedHeaders editor={editor} />
             <AutoHeaders doc={draft} />
           </div>
         )}
         {section === "body" && <BodyEditor body={draft.body} onChange={(body) => set((d) => ({ ...d, body }))} />}
+        {section === "vars" && <VarsSection editor={editor} onChange={(variables) => set((d) => ({ ...d, variables }))} />}
+        {section === "docs" && (
+          <div className="flex h-full flex-col gap-1.5 p-3">
+            <label htmlFor={`desc-${tabKey}`} className="font-medium">
+              Description
+            </label>
+            <textarea
+              id={`desc-${tabKey}`}
+              value={draft.description}
+              placeholder="What this request does, required setup, expected responses…"
+              onChange={(e) => set((d) => ({ ...d, description: e.target.value }))}
+              className="selectable min-h-32 flex-1 rounded-md border border-line bg-surface p-2 outline-none focus:border-accent"
+            />
+            <p className="text-xs text-muted">Saved in the request file and shared through Git.</p>
+          </div>
+        )}
         {section === "settings" && (
           <SettingsEditor settings={draft.settings} onChange={(settings) => set((d) => ({ ...d, settings }))} />
         )}
@@ -106,7 +134,7 @@ const BODY_LABELS: Record<BodyType, string> = {
 
 function RequestBar({ tabKey, editor }: { tabKey: string; editor: Editor }) {
   const update = useEditors((s) => s.update);
-  const send = useEditors((s) => s.send);
+  const send = useApp((s) => s.sendTab);
   const cancel = useEditors((s) => s.cancel);
   const saveActive = useApp((s) => s.saveActive);
   const setSnippetOpen = useApp((s) => s.setSnippetOpen);
@@ -141,7 +169,7 @@ function RequestBar({ tabKey, editor }: { tabKey: string; editor: Editor }) {
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
             e.preventDefault();
-            void send(tabKey);
+            send(tabKey);
           }
         }}
         className="h-8 min-w-0 flex-1 rounded-md border border-line bg-app px-2.5 font-mono text-[12.5px] outline-none focus:border-accent"
@@ -174,25 +202,142 @@ function RequestBar({ tabKey, editor }: { tabKey: string; editor: Editor }) {
   );
 }
 
+/** Names used in the request that no scope defines. */
+function unresolvedIn(editor: Editor): string[] {
+  const known = new Set((editor.inspection?.variables ?? []).map((v) => v.name));
+  for (const v of editor.draft.variables) if (isEnabled(v) && v.name.trim()) known.add(v.name.trim());
+  return variablesIn(editor.draft).filter((name) => !known.has(name));
+}
+
 function Notices({ editor }: { editor: Editor }) {
-  const vars = variablesIn(editor.draft);
-  const messages: string[] = [];
-  if (vars.length) {
-    messages.push(
-      `Uses ${vars.map((v) => `{{${v}}}`).join(", ")}. Environments arrive in M3; until then, sending fails while variables are unresolved.`,
-    );
+  const envName = useApp((s) => selectedEnvironment(s)?.name ?? null);
+  const messages: { text: string; tone: "muted" | "warn" | "danger" }[] = [];
+  const unresolved = editor.inspection ? unresolvedIn(editor) : [];
+  if (unresolved.length) {
+    messages.push({
+      tone: "warn",
+      text: `Not defined${envName ? "" : " (no environment selected)"}: ${unresolved
+        .map((v) => `{{${v}}}`)
+        .join(", ")}. Define them in an environment, the workspace, a collection or folder, or the Vars tab.`,
+    });
   }
-  if (!editor.filePath) messages.push("Scratch request: it is not saved to the workspace.");
-  if (editor.saveError) messages.push(`Could not save: ${editor.saveError.message}`);
+  const problem = variableProblems(editor.draft.variables.map((v) => v.name));
+  if (problem) messages.push({ tone: "danger", text: `Vars: ${problem}` });
+  if (!editor.filePath) messages.push({ tone: "muted", text: "Scratch request: it is not saved to the workspace." });
+  if (editor.saveError) messages.push({ tone: "danger", text: `Could not save: ${editor.saveError.message}` });
   if (!messages.length) return null;
   return (
     <div className="shrink-0 space-y-0.5 border-b border-line bg-surface px-3 py-1.5 text-xs">
       {messages.map((m) => (
-        <p key={m} className={cn("flex items-start gap-1.5", m.startsWith("Could not") ? "text-danger" : "text-muted")}>
+        <p
+          key={m.text}
+          className={cn(
+            "flex items-start gap-1.5",
+            m.tone === "danger" ? "text-danger" : m.tone === "warn" ? "text-warn" : "text-muted",
+          )}
+        >
           <TriangleExclamationPoint className="mt-px size-3.5 shrink-0" />
-          <span className="selectable">{m}</span>
+          <span className="selectable">{m.text}</span>
         </p>
       ))}
+    </div>
+  );
+}
+
+/** The URL with variables substituted (secrets masked), when it uses any. */
+function ResolvedUrl({ editor }: { editor: Editor }) {
+  const url = editor.draft.url;
+  if (!editor.inspection || !url.includes("{{")) return null;
+  const vars = [
+    ...editor.inspection.variables,
+    ...editor.draft.variables
+      .filter((v) => isEnabled(v) && v.name.trim())
+      .map((v) => ({ name: v.name.trim(), value: v.value, source: "Request", secret: false })),
+  ];
+  const { text, unresolved } = previewResolve(url, vars);
+  if (text === url) return null;
+  return (
+    <p
+      className="selectable shrink-0 truncate border-b border-line bg-surface px-3 pb-1.5 font-mono text-[11.5px] text-muted"
+      title={text}
+      aria-label="Resolved URL"
+    >
+      → {text}
+      {unresolved.length > 0 && <span className="text-warn"> (unresolved: {unresolved.join(", ")})</span>}
+    </p>
+  );
+}
+
+function InheritedHeaders({ editor }: { editor: Editor }) {
+  const headers = editor.inspection?.inheritedHeaders ?? [];
+  if (!headers.length) return null;
+  const overridden = (key: string) =>
+    editor.draft.headers.some((h) => isEnabled(h) && h.key.trim().toLowerCase() === key.toLowerCase());
+  return (
+    <div className="mt-4">
+      <h3 className="text-xs font-semibold text-muted">Inherited</h3>
+      <table className="mt-1 w-full table-fixed text-left text-xs" aria-label="Inherited headers">
+        <tbody className="font-mono">
+          {headers.map((h) => (
+            <tr key={h.key} className={cn("border-t border-line", overridden(h.key) && "line-through opacity-50")}>
+              <td className="w-[38%] truncate px-1.5 py-1">{h.key}</td>
+              <td className="truncate px-1.5 py-1">{h.value}</td>
+              <td
+                className="w-40 truncate px-1.5 py-1 font-sans text-muted"
+                title={overridden(h.key) ? "Replaced by this request's header" : undefined}
+              >
+                {h.source}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function VarsSection({
+  editor,
+  onChange,
+}: {
+  editor: Editor;
+  onChange: (variables: RequestDoc["variables"]) => void;
+}) {
+  const inScope = editor.inspection?.variables ?? [];
+  return (
+    <div className="flex flex-col gap-5 p-3">
+      <section>
+        <h3 className="mb-1 font-medium">Request variables</h3>
+        <p className="mb-2 text-xs text-muted">Override every other level for this request only.</p>
+        <VariablesTable label="Request variables" variables={editor.draft.variables} onChange={onChange} />
+      </section>
+      <section>
+        <h3 className="mb-1 font-medium">In scope</h3>
+        {inScope.length === 0 ? (
+          <p className="text-xs text-muted">No variables are defined for this request yet.</p>
+        ) : (
+          <table className="w-full table-fixed text-left text-xs" aria-label="Variables in scope">
+            <thead className="text-muted">
+              <tr>
+                <th className="w-[30%] px-1.5 py-1 font-medium">Variable</th>
+                <th className="px-1.5 py-1 font-medium">Value</th>
+                <th className="w-44 px-1.5 py-1 font-medium">From</th>
+              </tr>
+            </thead>
+            <tbody className="font-mono">
+              {inScope.map((v) => (
+                <tr key={v.name} className="border-t border-line">
+                  <td className="truncate px-1.5 py-1">{v.name}</td>
+                  <td className="selectable truncate px-1.5 py-1" title={v.secret ? "Secret value" : v.value}>
+                    {v.value}
+                  </td>
+                  <td className="truncate px-1.5 py-1 font-sans text-muted">{v.source}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
     </div>
   );
 }

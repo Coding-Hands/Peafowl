@@ -74,7 +74,14 @@ export function Modal({
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
+    if (open && !dialog.open) {
+      dialog.showModal();
+      // showModal() focuses the first focusable element (the Close button),
+      // and React's autoFocus runs too early to win. Focus what the user
+      // most likely wants: an element marked data-autofocus, else the first field.
+      const target = dialog.querySelector<HTMLElement>("[data-autofocus], input, textarea, select");
+      target?.focus();
+    }
     if (!open && dialog.open) dialog.close();
   }, [open]);
 

@@ -112,6 +112,7 @@ pub struct Workspace {
     /// Absolute path of the workspace folder.
     pub path: String,
     pub collections: Vec<TreeNode>,
+    pub environments: Vec<crate::env::EnvSummary>,
     pub warnings: Vec<WorkspaceWarning>,
 }
 
@@ -155,6 +156,9 @@ pub fn load(dir: &Path) -> AppResult<Workspace> {
         Vec::new()
     };
 
+    let (environments, env_warnings) = crate::env::list(dir);
+    loader.warnings.extend(env_warnings);
+
     Ok(Workspace {
         id: manifest.id,
         name: manifest
@@ -164,6 +168,7 @@ pub fn load(dir: &Path) -> AppResult<Workspace> {
         description: manifest.description,
         path: dir.display().to_string(),
         collections,
+        environments,
         warnings: loader.warnings,
     })
 }

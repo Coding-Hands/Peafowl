@@ -1,25 +1,41 @@
+mod containers;
+mod context;
+mod env;
 mod error;
 mod fsutil;
 mod http;
+mod items;
+mod model;
+mod paths;
 mod request_doc;
+mod secrets;
 mod settings;
 mod vars;
 mod workspace;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::containers::{ContainerDoc, WorkspaceDoc};
+use crate::context::{InheritedHeader, RequestContext, VariableInfo};
+use crate::env::{EnvVariableSave, EnvironmentDoc};
 use crate::error::{AppError, AppResult};
 use crate::http::{HttpEngine, HttpResponse, SendRequest};
+use crate::items::{Direction, NewItem};
+use crate::model::Variable;
 use crate::request_doc::RequestDoc;
+use crate::secrets::{SecretStore, StorageMode};
 use crate::settings::{Settings, SettingsPatch, SettingsStore};
 use crate::workspace::Workspace;
 
 const SETTINGS_FILE: &str = "settings.json";
+
+type Secrets = Arc<SecretStore>;
 
 /// Returned by commands that open a workspace, since opening also updates the
 /// recent-workspaces list.
@@ -28,6 +44,22 @@ const SETTINGS_FILE: &str = "settings.json";
 struct OpenedWorkspace {
     workspace: Workspace,
     settings: Settings,
+}
+
+/// Returned by commands that create or move an item: its (new) path and the
+/// reloaded workspace tree.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ItemChange {
+    path: String,
+    workspace: Workspace,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RequestInspection {
+    variables: Vec<VariableInfo>,
+    inherited_headers: Vec<InheritedHeader>,
 }
 
 fn now_ms() -> u64 {
@@ -45,7 +77,17 @@ fn workspace_path(path: &str) -> AppResult<PathBuf> {
     Ok(PathBuf::from(path))
 }
 
-/// Runs blocking filesystem work off the async runtime's worker threads.
+/// A workspace path that must already be initialized.
+fn workspace_dir(path: &str) -> AppResult<PathBuf> {
+    let dir = workspace_path(path)?;
+    if !workspace::is_workspace(&dir) {
+        return Err(AppError::NotAWorkspace(dir.display().to_string()));
+    }
+    Ok(dir)
+}
+
+/// Runs blocking filesystem or credential-store work off the async runtime's
+/// worker threads.
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> AppResult<T> + Send + 'static,
 ) -> AppResult<T> {
@@ -53,6 +95,17 @@ async fn blocking<T: Send + 'static>(
         .await
         .map_err(|e| AppError::InvalidInput(format!("Background task failed: {e}")))?
 }
+
+/// Runs `f` against the workspace directory on a blocking thread.
+async fn in_workspace<T: Send + 'static>(
+    workspace: String,
+    f: impl FnOnce(&std::path::Path) -> AppResult<T> + Send + 'static,
+) -> AppResult<T> {
+    let dir = workspace_dir(&workspace)?;
+    blocking(move || f(&dir)).await
+}
+
+// --- Settings and workspaces ---------------------------------------------------
 
 #[tauri::command]
 fn get_settings(store: State<'_, SettingsStore>) -> Settings {
@@ -109,14 +162,122 @@ async fn init_workspace(
 /// Re-reads a workspace from disk without touching the recent list.
 #[tauri::command]
 async fn reload_workspace(path: String) -> AppResult<Workspace> {
-    let dir = workspace_path(&path)?;
-    blocking(move || workspace::load(&dir)).await
+    in_workspace(path, workspace::load).await
+}
+
+#[tauri::command]
+async fn read_workspace_settings(workspace_path: String) -> AppResult<WorkspaceDoc> {
+    in_workspace(workspace_path, containers::read_workspace).await
+}
+
+#[tauri::command]
+async fn save_workspace_settings(
+    workspace_path: String,
+    doc: WorkspaceDoc,
+) -> AppResult<WorkspaceDoc> {
+    in_workspace(workspace_path, move |w| containers::save_workspace(w, &doc)).await
+}
+
+// --- Collections, folders and requests ---------------------------------------
+
+#[tauri::command]
+async fn create_item(
+    workspace_path: String,
+    item: NewItem,
+    parent: Option<String>,
+    name: String,
+) -> AppResult<ItemChange> {
+    in_workspace(workspace_path, move |w| {
+        let path = items::create(w, item, parent.as_deref(), &name)?;
+        Ok(ItemChange {
+            path,
+            workspace: workspace::load(w)?,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn rename_item(workspace_path: String, path: String, name: String) -> AppResult<ItemChange> {
+    in_workspace(workspace_path, move |w| {
+        let path = items::rename(w, &path, &name)?;
+        Ok(ItemChange {
+            path,
+            workspace: workspace::load(w)?,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn duplicate_item(workspace_path: String, path: String) -> AppResult<ItemChange> {
+    in_workspace(workspace_path, move |w| {
+        let path = items::duplicate(w, &path)?;
+        Ok(ItemChange {
+            path,
+            workspace: workspace::load(w)?,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn move_item(workspace_path: String, path: String, parent: String) -> AppResult<ItemChange> {
+    in_workspace(workspace_path, move |w| {
+        let path = items::move_into(w, &path, &parent)?;
+        Ok(ItemChange {
+            path,
+            workspace: workspace::load(w)?,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn reorder_item(
+    workspace_path: String,
+    path: String,
+    direction: Direction,
+) -> AppResult<Workspace> {
+    in_workspace(workspace_path, move |w| {
+        items::reorder(w, &path, direction)?;
+        workspace::load(w)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn delete_item(workspace_path: String, path: String) -> AppResult<Workspace> {
+    in_workspace(workspace_path, move |w| {
+        items::delete(w, &path)?;
+        workspace::load(w)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn read_container(workspace_path: String, path: String) -> AppResult<ContainerDoc> {
+    in_workspace(workspace_path, move |w| {
+        containers::read_container(w, &path)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn save_container(
+    workspace_path: String,
+    path: String,
+    doc: ContainerDoc,
+) -> AppResult<ContainerDoc> {
+    in_workspace(workspace_path, move |w| {
+        containers::save_container(w, &path, &doc)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn read_request(workspace_path: String, path: String) -> AppResult<RequestDoc> {
-    let dir = workspace_path_buf(&workspace_path)?;
-    blocking(move || request_doc::read(&dir, &path)).await
+    in_workspace(workspace_path, move |w| request_doc::read(w, &path)).await
 }
 
 #[tauri::command]
@@ -125,17 +286,121 @@ async fn save_request(
     path: String,
     doc: RequestDoc,
 ) -> AppResult<RequestDoc> {
-    let dir = workspace_path_buf(&workspace_path)?;
-    blocking(move || request_doc::save(&dir, &path, &doc)).await
+    in_workspace(workspace_path, move |w| request_doc::save(w, &path, &doc)).await
+}
+
+// --- Environments -----------------------------------------------------------------
+
+#[tauri::command]
+fn secret_storage_mode(secrets: State<'_, Secrets>) -> StorageMode {
+    secrets.mode()
+}
+
+#[tauri::command]
+async fn create_environment(workspace_path: String, name: String) -> AppResult<ItemChange> {
+    in_workspace(workspace_path, move |w| {
+        let path = env::create(w, &name)?;
+        Ok(ItemChange {
+            path,
+            workspace: workspace::load(w)?,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn read_environment(
+    secrets: State<'_, Secrets>,
+    workspace_path: String,
+    path: String,
+) -> AppResult<EnvironmentDoc> {
+    let secrets = secrets.inner().clone();
+    in_workspace(workspace_path, move |w| env::read(w, &secrets, &path)).await
+}
+
+#[tauri::command]
+async fn save_environment(
+    secrets: State<'_, Secrets>,
+    workspace_path: String,
+    path: String,
+    name: String,
+    variables: Vec<EnvVariableSave>,
+) -> AppResult<EnvironmentDoc> {
+    let secrets = secrets.inner().clone();
+    in_workspace(workspace_path, move |w| {
+        env::save(w, &secrets, &path, &name, &variables)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn delete_environment(
+    secrets: State<'_, Secrets>,
+    workspace_path: String,
+    path: String,
+) -> AppResult<Workspace> {
+    let secrets = secrets.inner().clone();
+    in_workspace(workspace_path, move |w| {
+        env::delete(w, &secrets, &path)?;
+        workspace::load(w)
+    })
+    .await
+}
+
+/// Returns a secret value so the user can see it. Only called when the user
+/// explicitly asks to reveal a value.
+#[tauri::command]
+async fn reveal_secret(
+    secrets: State<'_, Secrets>,
+    workspace_path: String,
+    path: String,
+    name: String,
+) -> AppResult<Option<String>> {
+    let secrets = secrets.inner().clone();
+    in_workspace(workspace_path, move |w| {
+        env::reveal(w, &secrets, &path, &name)
+    })
+    .await
+}
+
+// --- Sending --------------------------------------------------------------------------
+
+/// Variables in scope and inherited headers for a request, for display.
+/// Secret values are masked.
+#[tauri::command]
+async fn inspect_request(
+    secrets: State<'_, Secrets>,
+    workspace_path: String,
+    context: RequestContext,
+    variables: Vec<Variable>,
+) -> AppResult<RequestInspection> {
+    let secrets = secrets.inner().clone();
+    in_workspace(workspace_path, move |w| {
+        let res = context::resolve(w, &secrets, &context, &variables)?;
+        Ok(RequestInspection {
+            variables: res.variables,
+            inherited_headers: res.inherited_headers,
+        })
+    })
+    .await
 }
 
 #[tauri::command]
 async fn send_request(
     engine: State<'_, HttpEngine>,
-    request: SendRequest,
+    secrets: State<'_, Secrets>,
+    workspace_path: String,
+    context: RequestContext,
+    mut request: SendRequest,
 ) -> AppResult<HttpResponse> {
-    // Variable scopes (environments, collection variables) arrive in M3.
-    engine.send(request, &[]).await
+    let secrets = secrets.inner().clone();
+    let request_vars = request.variables.clone();
+    let res = in_workspace(workspace_path, move |w| {
+        context::resolve(w, &secrets, &context, &request_vars)
+    })
+    .await?;
+    request.headers = context::merge_headers(&res.inherited_headers, &request.headers);
+    engine.send(request, &res.scopes).await
 }
 
 #[tauri::command]
@@ -176,14 +441,6 @@ async fn save_response_body(
     Ok(Some(shown))
 }
 
-fn workspace_path_buf(path: &str) -> AppResult<PathBuf> {
-    let dir = workspace_path(path)?;
-    if !workspace::is_workspace(&dir) {
-        return Err(AppError::NotAWorkspace(dir.display().to_string()));
-    }
-    Ok(dir)
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -193,6 +450,7 @@ pub fn run() {
             let config_dir = app.path().app_config_dir()?;
             app.manage(SettingsStore::load(config_dir.join(SETTINGS_FILE)));
             app.manage(HttpEngine::new());
+            app.manage::<Secrets>(Arc::new(SecretStore::detect()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -202,8 +460,25 @@ pub fn run() {
             open_workspace,
             init_workspace,
             reload_workspace,
+            read_workspace_settings,
+            save_workspace_settings,
+            create_item,
+            rename_item,
+            duplicate_item,
+            move_item,
+            reorder_item,
+            delete_item,
+            read_container,
+            save_container,
             read_request,
             save_request,
+            secret_storage_mode,
+            create_environment,
+            read_environment,
+            save_environment,
+            delete_environment,
+            reveal_secret,
+            inspect_request,
             send_request,
             cancel_request,
             save_response_body,

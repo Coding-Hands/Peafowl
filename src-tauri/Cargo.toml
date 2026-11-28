@@ -25,6 +25,8 @@ uuid = { version = "1.29", features = ["v7", "serde"] }
 reqwest = { version = "0.13", features = ["multipart", "stream", "gzip", "brotli", "deflate", "zstd"] }
 futures-util = "0.3"
 tokio = { version = "1", features = ["fs", "macros", "sync", "time"] }
+keyring = "4"
+trash = "5"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

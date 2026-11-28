@@ -16,11 +16,14 @@ export interface Settings {
   theme: Theme;
   recentWorkspaces: RecentWorkspace[];
   panelLayouts: Record<string, PanelLayout>;
+  /** Selected environment path per workspace path (local only). */
+  selectedEnvironments: Record<string, string>;
 }
 
 export interface SettingsPatch {
   theme?: Theme;
   panelLayout?: { groupId: string; layout: PanelLayout };
+  selectedEnvironment?: { workspacePath: string; environmentPath: string | null };
 }
 
 export type NodeKind = "collection" | "folder" | "request";
@@ -48,7 +51,107 @@ export interface Workspace {
   description: string | null;
   path: string;
   collections: TreeNode[];
+  environments: EnvSummary[];
   warnings: WorkspaceWarning[];
+}
+
+export interface EnvSummary {
+  id: string | null;
+  name: string;
+  /** Workspace-relative path, e.g. "environments/Dev.json". */
+  path: string;
+}
+
+/** Result of creating, renaming or moving an item. */
+export interface ItemChange {
+  path: string;
+  workspace: Workspace;
+}
+
+export type NewItemKind = "collection" | "folder" | "request";
+
+// --- Variables, collections and folders ------------------------------------------
+
+export interface Variable {
+  name: string;
+  value: string;
+  /** Omitted means enabled. */
+  enabled?: boolean;
+}
+
+export interface ContainerDoc {
+  id: string | null;
+  name: string;
+  description: string;
+  headers: KeyValue[];
+  variables: Variable[];
+}
+
+export interface WorkspaceDoc {
+  id: string | null;
+  name: string;
+  description: string;
+  variables: Variable[];
+}
+
+// --- Environments (src-tauri/src/env.rs) -----------------------------------------
+
+export type StorageMode = "os" | "session";
+
+export interface EnvVariableView {
+  name: string;
+  value: string;
+  localValue: string | null;
+  secret: boolean;
+  enabled: boolean;
+  hasSecretValue: boolean;
+  secretInFile: boolean;
+}
+
+export interface EnvironmentDoc {
+  id: string | null;
+  name: string;
+  path: string;
+  variables: EnvVariableView[];
+  storage: StorageMode;
+}
+
+export type SecretUpdate = { action: "keep" } | { action: "set"; value: string } | { action: "clear" };
+
+export interface EnvVariableSave {
+  name: string;
+  originalName: string | null;
+  value: string;
+  localValue: string | null;
+  secret: boolean;
+  enabled: boolean;
+  secretValue: SecretUpdate;
+}
+
+// --- Request context (src-tauri/src/context.rs) ------------------------------------
+
+export interface RequestContext {
+  requestPath: string | null;
+  environmentPath: string | null;
+}
+
+export interface VariableInfo {
+  name: string;
+  /** Masked for secrets. */
+  value: string;
+  source: string;
+  secret: boolean;
+}
+
+export interface InheritedHeader {
+  key: string;
+  value: string;
+  source: string;
+}
+
+export interface RequestInspection {
+  variables: VariableInfo[];
+  inheritedHeaders: InheritedHeader[];
 }
 
 export interface OpenedWorkspace {
@@ -91,10 +194,12 @@ export interface RequestSettings {
 export interface RequestDoc {
   id: string | null;
   name: string;
+  description: string;
   method: string;
   url: string;
   headers: KeyValue[];
   body: Body;
+  variables: Variable[];
   settings: RequestSettings;
 }
 
@@ -107,6 +212,7 @@ export interface SendRequest {
   headers: KeyValue[];
   body: Body;
   settings: RequestSettings;
+  variables: Variable[];
 }
 
 export interface ResponseHeader {

@@ -7,6 +7,8 @@ import {
   joinUrl,
   languageFor,
   parseSetCookie,
+  previewResolve,
+  remapPath,
   splitUrl,
   statusTone,
   variablesIn,
@@ -130,5 +132,29 @@ describe("formatting", () => {
     expect(statusTone(302)).toBe("redirect");
     expect(statusTone(404)).toBe("client");
     expect(statusTone(503)).toBe("server");
+  });
+});
+
+describe("previewResolve", () => {
+  it("substitutes known variables once and reports unknown ones", () => {
+    const vars = [
+      { name: "base", value: "https://x", source: "Environment: Dev", secret: false },
+      { name: "token", value: "••••••", source: "Environment: Dev", secret: true },
+      { name: "loop", value: "{{base}}", source: "Workspace", secret: false },
+    ];
+    expect(previewResolve("{{ base }}/a?t={{token}}&l={{loop}}&m={{missing}}{{}}", vars)).toEqual({
+      text: "https://x/a?t=••••••&l={{base}}&m={{missing}}{{}}",
+      unresolved: ["missing"],
+    });
+  });
+});
+
+describe("remapPath", () => {
+  it("rewrites the path and its descendants only", () => {
+    expect(remapPath("collections/A/F", "collections/A/F", "collections/A/G")).toBe("collections/A/G");
+    expect(remapPath("collections/A/F/r.request.json", "collections/A/F", "collections/B/F")).toBe(
+      "collections/B/F/r.request.json",
+    );
+    expect(remapPath("collections/A/Fx", "collections/A/F", "collections/A/G")).toBe("collections/A/Fx");
   });
 });

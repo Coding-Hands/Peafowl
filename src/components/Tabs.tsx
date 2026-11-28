@@ -1,23 +1,52 @@
 import { useEffect } from "react";
-import { Plus, X } from "lucide-react";
+import { Layers, Plus, Settings2, SlidersHorizontal, X, Folder } from "lucide-react";
 import { Group, Panel, Separator } from "react-resizable-panels";
-import { nodeForPath, useApp, type Tab } from "../store/app";
+import { nodeForPath, selectedEnvironment, useApp, type Tab } from "../store/app";
+import { isDocDirty, useDocs } from "../store/docs";
 import { isDirty, useEditors } from "../store/editors";
+import type { ContainerDoc } from "../lib/types";
+import type { EnvDraft } from "../store/docs";
 import { cn, methodClass, methodLabel, shortcutLabel } from "../lib/utils";
+import { ContainerEditor, EnvironmentEditor, WorkspaceSettingsEditor } from "./DocEditors";
 import { RequestEditor } from "./RequestEditor";
 import { ResponseViewer } from "./ResponseViewer";
 import { Button, IconButton, Kbd } from "./ui";
 
 const REQUEST_LAYOUT = "request";
 
-/** Name and method for a tab, preferring live edits over what's on disk. */
-function useTabLabel(tab: Tab) {
+/** Name and leading badge for a tab, preferring live edits over disk. */
+function useTabLabel(tab: Tab): { name: string; badge: React.ReactNode } {
   const draft = useEditors((s) => s.editors[tab.key]?.draft);
-  const node = useApp((s) => nodeForPath(s.workspace, tab.filePath));
-  return {
-    name: draft?.name ?? node?.name ?? tab.key,
-    method: draft?.method ?? node?.method ?? null,
-  };
+  const doc = useDocs((s) => s.docs[tab.key]?.draft);
+  const node = useApp((s) => nodeForPath(s.workspace, tab.path));
+  const env = useApp((s) => s.workspace?.environments.find((e) => e.path === tab.path));
+
+  switch (tab.kind) {
+    case "request": {
+      const method = draft?.method ?? node?.method ?? null;
+      return {
+        name: draft?.name ?? node?.name ?? tab.key,
+        badge: <span className={cn("font-mono text-[10px] font-semibold", methodClass(method))}>{methodLabel(method)}</span>,
+      };
+    }
+    case "container": {
+      const Icon = node?.kind === "folder" ? Folder : Layers;
+      return {
+        name: (doc as ContainerDoc | null)?.name ?? node?.name ?? tab.path ?? "",
+        badge: <Icon className="size-3.5 text-muted" />,
+      };
+    }
+    case "environment":
+      return {
+        name: (doc as EnvDraft | null)?.name ?? env?.name ?? tab.path ?? "",
+        badge: <SlidersHorizontal className="size-3.5 text-muted" />,
+      };
+    case "workspace":
+      return {
+        name: "Workspace settings",
+        badge: <Settings2 className="size-3.5 text-muted" />,
+      };
+  }
 }
 
 export function TabBar() {
@@ -27,7 +56,7 @@ export function TabBar() {
 
   return (
     <div className="flex h-9 shrink-0 border-b border-line bg-surface">
-      <div role="tablist" aria-label="Open requests" className="flex min-w-0 overflow-x-auto">
+      <div role="tablist" aria-label="Open tabs" className="flex min-w-0 overflow-x-auto">
         {tabs.map((tab) => (
           <TabButton key={tab.key} tab={tab} />
         ))}
@@ -43,8 +72,11 @@ function TabButton({ tab }: { tab: Tab }) {
   const active = useApp((s) => s.activeTab === tab.key);
   const setActiveTab = useApp((s) => s.setActiveTab);
   const closeTab = useApp((s) => s.closeTab);
-  const dirty = useEditors((s) => isDirty(s.editors[tab.key]));
-  const { name, method } = useTabLabel(tab);
+  const requestDirty = useEditors((s) => isDirty(s.editors[tab.key]));
+  const docDirty = useDocs((s) => isDocDirty(s.docs[tab.key]));
+  const dirty = requestDirty || docDirty;
+  const { name, badge } = useTabLabel(tab);
+  const scratch = tab.kind === "request" && !tab.path;
 
   return (
     <div
@@ -59,11 +91,11 @@ function TabButton({ tab }: { tab: Tab }) {
         aria-selected={active}
         onClick={() => setActiveTab(tab.key)}
         onAuxClick={(e) => e.button === 1 && closeTab(tab.key)}
-        title={tab.filePath ?? "Scratch request (not saved)"}
+        title={tab.path ?? (scratch ? "Scratch request (not saved)" : name)}
         className="flex min-w-0 items-center gap-1.5 py-2 pr-1 pl-3"
       >
-        <span className={cn("font-mono text-[10px] font-semibold", methodClass(method))}>{methodLabel(method)}</span>
-        <span className={cn("truncate", !active && "text-muted", !tab.filePath && "italic")}>{name}</span>
+        {badge}
+        <span className={cn("truncate", !active && "text-muted", scratch && "italic")}>{name}</span>
       </button>
       <button
         type="button"
@@ -103,19 +135,41 @@ export function TabContent() {
     );
   }
   // Keyed so each tab gets fresh local UI state (selected sections etc.).
-  return <RequestPane key={tab.key} tab={tab} />;
+  switch (tab.kind) {
+    case "request":
+      return <RequestPane key={tab.key} tab={tab} />;
+    case "container":
+      return <ContainerEditor key={tab.key} tab={tab} />;
+    case "environment":
+      return <EnvironmentEditor key={tab.key} tab={tab} />;
+    case "workspace":
+      return <WorkspaceSettingsEditor key={tab.key} tab={tab} />;
+  }
 }
 
 function RequestPane({ tab }: { tab: Tab }) {
   const workspacePath = useApp((s) => s.workspace?.path);
+  const environmentPath = useApp((s) => selectedEnvironment(s)?.path ?? null);
+  const contextVersion = useApp((s) => s.contextVersion);
   const editor = useEditors((s) => s.editors[tab.key]);
   const openFile = useEditors((s) => s.openFile);
+  const inspect = useEditors((s) => s.inspect);
   const savedLayout = useApp((s) => s.settings?.panelLayouts[REQUEST_LAYOUT]);
   const savePanelLayout = useApp((s) => s.savePanelLayout);
+  const ready = editor?.status === "ready";
+  const variablesKey = ready ? JSON.stringify(editor.draft.variables) : "";
 
   useEffect(() => {
-    if (tab.filePath && workspacePath) void openFile(tab.key, workspacePath, tab.filePath);
-  }, [tab.key, tab.filePath, workspacePath, openFile]);
+    if (tab.path && workspacePath) void openFile(tab.key, workspacePath, tab.path);
+  }, [tab.key, tab.path, workspacePath, openFile]);
+
+  // Refresh variables in scope and inherited headers when anything they
+  // depend on changes (debounced while typing request variables).
+  useEffect(() => {
+    if (!ready || !workspacePath) return;
+    const timer = setTimeout(() => void inspect(tab.key, { workspacePath, environmentPath }), 250);
+    return () => clearTimeout(timer);
+  }, [ready, tab.key, tab.path, workspacePath, environmentPath, contextVersion, variablesKey, inspect]);
 
   if (!editor || editor.status === "loading") {
     return <div className="p-4 text-muted">Loading…</div>;
@@ -125,7 +179,7 @@ function RequestPane({ tab }: { tab: Tab }) {
       <div className="p-4" role="alert">
         <h2 className="font-semibold text-danger">Could not open this request</h2>
         <p className="selectable mt-1">{editor.loadError?.message}</p>
-        <p className="mt-2 text-xs text-muted">{tab.filePath}</p>
+        <p className="mt-2 text-xs text-muted">{tab.path}</p>
       </div>
     );
   }

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenedWorkspace, Settings, Workspace } from "../lib/types";
+import type { EnvDraft } from "./docs";
 
 const ipcMock = vi.hoisted(() => ({
   getSettings: vi.fn(),
@@ -9,6 +10,11 @@ const ipcMock = vi.hoisted(() => ({
   initWorkspace: vi.fn(),
   reloadWorkspace: vi.fn(),
   readRequest: vi.fn(),
+  readEnvironment: vi.fn(),
+  renameItem: vi.fn(),
+  createItem: vi.fn(),
+  deleteItem: vi.fn(),
+  inspectRequest: vi.fn(),
   saveRequest: vi.fn(),
   sendRequest: vi.fn(),
   cancelRequest: vi.fn(),
@@ -27,7 +33,7 @@ const { useApp } = await import("./app");
 const { useEditors } = await import("./editors");
 const { emptyRequest } = await import("../lib/http");
 
-const settings: Settings = { theme: "system", recentWorkspaces: [], panelLayouts: {} };
+const settings: Settings = { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {} };
 
 const request = (path: string) => ({
   kind: "request" as const,
@@ -57,6 +63,7 @@ const workspace = (path = "/ws", requests = ["collections/A/one.request.json", "
       children: requests.map(request),
     },
   ],
+  environments: [{ id: "e1", name: "Dev", path: "environments/Dev.json" }],
   warnings: [],
 });
 
@@ -157,7 +164,7 @@ describe("editor sending", () => {
     await openOne();
     let resolveFirst: (v: unknown) => void = () => {};
     ipcMock.sendRequest.mockReturnValueOnce(new Promise((r) => (resolveFirst = r)));
-    const first = useEditors.getState().send(ONE);
+    const first = useEditors.getState().send(ONE, { workspacePath: "/ws", environmentPath: null });
     expect(useEditors.getState().editors[ONE].inflight).not.toBeNull();
 
     // Cancelling marks the request cancelled at once; a late result is ignored.
@@ -174,8 +181,13 @@ describe("editor sending", () => {
   it("sends the draft and stores the response", async () => {
     await openOne({ dirty: true });
     ipcMock.sendRequest.mockResolvedValue({ status: 201 });
-    await useEditors.getState().send(ONE);
-    expect(ipcMock.sendRequest).toHaveBeenCalledWith(expect.objectContaining({ url: "https://changed", method: "GET" }));
+    useApp.getState().sendTab(ONE);
+    await vi.waitFor(() => expect(useEditors.getState().editors[ONE].response).not.toBeNull());
+    expect(ipcMock.sendRequest).toHaveBeenCalledWith(
+      "/ws",
+      { requestPath: ONE, environmentPath: null },
+      expect.objectContaining({ url: "https://changed", method: "GET", variables: [] }),
+    );
     expect(useEditors.getState().editors[ONE].response).toEqual({ status: 201 });
   });
 
@@ -230,7 +242,7 @@ describe("opening workspaces", () => {
   });
 
   it("resets tabs when switching to a different workspace", async () => {
-    useApp.setState({ workspace: workspace("/old"), tabs: [{ key: "x", filePath: "x" }], activeTab: "x" });
+    useApp.setState({ workspace: workspace("/old"), tabs: [{ key: "x", kind: "request", path: "x" }], activeTab: "x" });
     ipcMock.openWorkspace.mockResolvedValue(opened(workspace("/new")));
     await useApp.getState().openWorkspaceAt("/new");
     expect(useApp.getState().tabs).toEqual([]);
@@ -273,5 +285,95 @@ describe("tabs", () => {
     const s = useApp.getState();
     expect(s.tabs.map((t) => t.key)).toEqual(["collections/A/one.request.json"]);
     expect(s.activeTab).toBe("collections/A/one.request.json");
+  });
+});
+
+describe("M3: environments, tree operations and docs", () => {
+  it("sends with the selected environment", async () => {
+    await openOne();
+    useApp.setState({ settings: { ...settings, selectedEnvironments: { "/ws": "environments/Dev.json" } } });
+    ipcMock.sendRequest.mockResolvedValue({ status: 200 });
+    useApp.getState().sendTab(ONE);
+    await vi.waitFor(() => expect(ipcMock.sendRequest).toHaveBeenCalled());
+    expect(ipcMock.sendRequest.mock.calls[0][1]).toEqual({ requestPath: ONE, environmentPath: "environments/Dev.json" });
+  });
+
+  it("ignores a selected environment that no longer exists", async () => {
+    await openOne();
+    useApp.setState({ settings: { ...settings, selectedEnvironments: { "/ws": "environments/Gone.json" } } });
+    ipcMock.sendRequest.mockResolvedValue({ status: 200 });
+    useApp.getState().sendTab(ONE);
+    await vi.waitFor(() => expect(ipcMock.sendRequest).toHaveBeenCalled());
+    expect(ipcMock.sendRequest.mock.calls[0][1].environmentPath).toBeNull();
+  });
+
+  it("renaming a folder moves open tabs, editors and expansion state with it", async () => {
+    await openOne({ dirty: true });
+    useApp.getState().toggleExpanded("collections/A", true);
+    const renamed = "collections/B/one.request.json";
+    ipcMock.renameItem.mockResolvedValue({ path: "collections/B", workspace: workspace("/ws", [renamed]) });
+    const renaming = useApp.getState().renameItem("collections/A");
+    useApp.getState().namePrompt!.resolve("B");
+    await renaming;
+
+    const s = useApp.getState();
+    expect(s.tabs).toEqual([{ key: renamed, kind: "request", path: renamed }]);
+    expect(s.activeTab).toBe(renamed);
+    expect(s.expanded["collections/B"]).toBe(true);
+    const editor = useEditors.getState().editors[renamed];
+    expect(editor.filePath).toBe(renamed);
+    expect(editor.draft.url).toBe("https://changed"); // unsaved edit survives
+  });
+
+  it("renaming a request updates the name held by its open editor", async () => {
+    await openOne({ dirty: true });
+    const renamed = "collections/A/uno.request.json";
+    ipcMock.renameItem.mockResolvedValue({ path: renamed, workspace: workspace("/ws", [renamed]) });
+    const renaming = useApp.getState().renameItem(ONE);
+    useApp.getState().namePrompt!.resolve("uno");
+    await renaming;
+    const editor = useEditors.getState().editors[renamed];
+    expect(editor.saved.name).toBe("uno");
+    expect(editor.draft.name).toBe("uno");
+  });
+
+  it("cancelling the name prompt does nothing", async () => {
+    useApp.setState({ workspace: workspace() });
+    const creating = useApp.getState().createItem("collection", null);
+    useApp.getState().namePrompt!.resolve(null);
+    await creating;
+    expect(ipcMock.createItem).not.toHaveBeenCalled();
+    expect(useApp.getState().namePrompt).toBeNull();
+  });
+
+  it("deleting a folder closes the tabs inside it after confirmation", async () => {
+    await openOne();
+    confirmMock.mockResolvedValueOnce(false);
+    await useApp.getState().deleteItem("collections/A");
+    expect(ipcMock.deleteItem).not.toHaveBeenCalled();
+
+    confirmMock.mockResolvedValueOnce(true);
+    ipcMock.deleteItem.mockResolvedValue(workspace("/ws", []));
+    await useApp.getState().deleteItem("collections/A");
+    expect(useApp.getState().tabs).toEqual([]);
+    expect(useEditors.getState().editors[ONE]).toBeUndefined();
+  });
+
+  it("counts unsaved environment edits in the discard guard", async () => {
+    const { useDocs } = await import("./docs");
+    useApp.setState({ workspace: workspace() });
+    ipcMock.readEnvironment.mockResolvedValue({
+      id: "e1",
+      name: "Dev",
+      path: "environments/Dev.json",
+      variables: [],
+      storage: "os",
+    });
+    useApp.getState().openDoc("environment", "environments/Dev.json");
+    await useDocs.getState().open("environment", "/ws", "environments/Dev.json");
+    useDocs.getState().update<EnvDraft>("environment:environments/Dev.json", (d) => ({ ...d, name: "Dev 2" }));
+
+    useApp.getState().closeTab("environment:environments/Dev.json");
+    expect(useApp.getState().pendingClose).toBe("environment:environments/Dev.json");
   });
 });

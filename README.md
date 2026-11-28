@@ -4,8 +4,8 @@ An open-source, local-first desktop API client. Collections are plain files
 designed to live in Git, so teams collaborate with the Git hosting they
 already use. No account, server or subscription is required.
 
-> **Status:** early development, milestone M2 (HTTP engine and
-> request/response editor). The product and technical plan is in
+> **Status:** early development, milestone M3 (collections, folders and
+> environments). The product and technical plan is in
 > [api_client_product_technical_plan.md](api_client_product_technical_plan.md).
 > "CHAPI Client" is a working name.
 
@@ -47,9 +47,34 @@ already use. No account, server or subscription is required.
 - Numbers are never rounded: large integers and long decimals in JSON bodies
   are kept exactly as typed, both on disk and in pretty-printed responses.
 
-**Not yet:** `{{variables}}` and environments (M3; requests that use them
-report "unresolved variables" for now), authentication helpers (M4),
-request history and a persistent cookie jar, HTML preview, client
+**Collections, variables and environments (M3)**
+
+- Create, rename, duplicate, move, reorder and delete collections, folders
+  and requests from the tree's context menu or keyboard. IDs never change;
+  file names follow display names. Deleting moves items to the OS trash.
+  Open tabs, including ones with unsaved edits, follow renames and moves.
+- Collection and folder settings: description, headers inherited by every
+  request inside (a deeper level replaces a header of the same name), and
+  variables. Workspace settings hold workspace-wide variables. Requests have
+  their own variables and a description.
+- `{{variables}}` resolve in Rust with this precedence, lowest to highest:
+  workspace → collection → environment → folders (outer to inner) → request.
+- Environments in `environments/*.json`, switched from the top bar (your
+  choice is remembered on this computer only). Variables can have:
+  - a shared value, committed to Git;
+  - a local override, saved in the gitignored `<name>.local.json`;
+  - or be marked **secret**: the name is committed, the value is stored in
+    the OS credential store (Windows Credential Manager, macOS Keychain,
+    Secret Service on Linux) and never written to the workspace. If no
+    credential store is available, secrets are kept for the session only.
+    A secret value found in a committed file is flagged and moved to the
+    credential store on save.
+- The editor shows the resolved URL, inherited headers, every variable in
+  scope with where it comes from (secrets masked), and which variables are
+  undefined.
+
+**Not yet:** authentication helpers (M4), runtime variables set by scripts
+(M7), request history and a persistent cookie jar, HTML preview, client
 certificates and manual proxy settings.
 
 ### Keyboard shortcuts
@@ -67,6 +92,9 @@ certificates and manual proxy settings.
 | `Mod+W` | Close tab |
 | `Mod+,` | Settings |
 | Arrow keys, `Home`, `End`, `Enter` | Navigate the collection tree |
+| `F2` / `Delete` | Rename / move to trash (in the tree) |
+| `Alt+↑` / `Alt+↓` | Move the selected tree item up or down |
+| `Shift+F10` or the Menu key | Context menu for the selected tree item |
 
 ## Workspace layout
 
@@ -74,6 +102,8 @@ certificates and manual proxy settings.
 my-api/
 ├── api-client.json            # workspace manifest (format version, id, name)
 ├── environments/
+│   ├── Dev.json               # shared values; secrets marked, values not stored
+│   └── Dev.local.json         # your overrides (gitignored)
 ├── collections/
 │   └── Orders/                # each folder here is a collection
 │       ├── _collection.json
@@ -121,6 +151,12 @@ Build a debug binary without installers: `pnpm tauri build --debug --no-bundle`.
 | `src-tauri/src/request_doc.rs` | Reading and saving `*.request.json` files |
 | `src-tauri/src/http.rs` | HTTP engine: execution, cancellation, limits, error classification |
 | `src-tauri/src/vars.rs` | `{{variable}}` substitution |
+| `src-tauri/src/context.rs` | Variable scopes and inherited headers for a request |
+| `src-tauri/src/env.rs` | Environments, local overrides and secret handling |
+| `src-tauri/src/secrets.rs` | OS credential store with session-only fallback |
+| `src-tauri/src/items.rs` | Create, rename, duplicate, move, reorder, delete |
+| `src-tauri/src/containers.rs` | Collection, folder and workspace settings |
+| `src-tauri/src/paths.rs` | Validation of paths received from the UI |
 | `src-tauri/src/settings.rs` | Local preferences and recent workspaces |
 | `src-tauri/src/lib.rs` | Tauri commands and app setup |
 | `src-tauri/capabilities/` | Frontend permissions (only the native folder picker) |

@@ -1,4 +1,4 @@
-import type { Body, BodyType, KeyValue, RequestDoc } from "./types";
+import type { Body, BodyType, KeyValue, RequestDoc, VariableInfo } from "./types";
 
 export const COMMON_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;
 export const DEFAULT_TIMEOUT_MS = 30_000;
@@ -7,10 +7,12 @@ export function emptyRequest(): RequestDoc {
   return {
     id: null,
     name: "Untitled request",
+    description: "",
     method: "GET",
     url: "",
     headers: [],
     body: { type: "none" },
+    variables: [],
     settings: {},
   };
 }
@@ -271,4 +273,40 @@ export function parseSetCookie(header: string): ParsedCookie | null {
     else if (key === "httponly") cookie.httpOnly = true;
   }
   return cookie;
+}
+
+// --- Variables -----------------------------------------------------------------
+
+const VAR_PATTERN = /\{\{([^{}]*)\}\}/g;
+
+/**
+ * Substitutes known variables for display. Mirrors the Rust resolver: values
+ * are inserted once (not re-expanded) and unknown names are kept as written.
+ * Secret values arrive masked, so the preview never shows them.
+ */
+export function previewResolve(text: string, variables: VariableInfo[]): { text: string; unresolved: string[] } {
+  const byName = new Map(variables.map((v) => [v.name, v.value]));
+  const unresolved = new Set<string>();
+  const out = text.replace(VAR_PATTERN, (whole, raw: string) => {
+    const name = raw.trim();
+    if (!name) return whole;
+    const value = byName.get(name);
+    if (value === undefined) {
+      unresolved.add(name);
+      return whole;
+    }
+    return value;
+  });
+  return { text: out, unresolved: [...unresolved] };
+}
+
+/** Rewrites `path` if it is `from` or inside it; otherwise returns it unchanged. */
+export function remapPath(path: string, from: string, to: string): string {
+  if (path === from) return to;
+  if (path.startsWith(`${from}/`)) return to + path.slice(from.length);
+  return path;
+}
+
+export function isUnder(path: string, ancestor: string): boolean {
+  return path === ancestor || path.startsWith(`${ancestor}/`);
 }

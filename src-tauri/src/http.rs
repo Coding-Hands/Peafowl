@@ -49,6 +49,9 @@ pub struct SendRequest {
     pub body: Body,
     #[serde(default)]
     pub settings: RequestSettings,
+    /// Request-level variables (highest precedence below runtime variables).
+    #[serde(default)]
+    pub variables: Vec<crate::model::Variable>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -628,6 +631,7 @@ mod tests {
             headers: vec![],
             body: Body::None,
             settings: RequestSettings::default(),
+            variables: vec![],
         }
     }
 

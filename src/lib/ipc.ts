@@ -2,13 +2,23 @@ import { invoke } from "@tauri-apps/api/core";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import type {
   AppError,
+  ContainerDoc,
+  EnvironmentDoc,
+  EnvVariableSave,
   HttpResponse,
+  ItemChange,
+  NewItemKind,
   OpenedWorkspace,
+  RequestContext,
   RequestDoc,
+  RequestInspection,
   SendRequest,
   Settings,
   SettingsPatch,
+  StorageMode,
+  Variable,
   Workspace,
+  WorkspaceDoc,
 } from "./types";
 
 /** Normalizes anything thrown by `invoke` into an {@link AppError}. */
@@ -27,12 +37,48 @@ export const ipc = {
   initWorkspace: (path: string, name: string) =>
     invoke<OpenedWorkspace>("init_workspace", { path, name }),
   reloadWorkspace: (path: string) => invoke<Workspace>("reload_workspace", { path }),
+  readWorkspaceSettings: (workspacePath: string) =>
+    invoke<WorkspaceDoc>("read_workspace_settings", { workspacePath }),
+  saveWorkspaceSettings: (workspacePath: string, doc: WorkspaceDoc) =>
+    invoke<WorkspaceDoc>("save_workspace_settings", { workspacePath, doc }),
+
+  createItem: (workspacePath: string, item: NewItemKind, parent: string | null, name: string) =>
+    invoke<ItemChange>("create_item", { workspacePath, item, parent, name }),
+  renameItem: (workspacePath: string, path: string, name: string) =>
+    invoke<ItemChange>("rename_item", { workspacePath, path, name }),
+  duplicateItem: (workspacePath: string, path: string) =>
+    invoke<ItemChange>("duplicate_item", { workspacePath, path }),
+  moveItem: (workspacePath: string, path: string, parent: string) =>
+    invoke<ItemChange>("move_item", { workspacePath, path, parent }),
+  reorderItem: (workspacePath: string, path: string, direction: "up" | "down") =>
+    invoke<Workspace>("reorder_item", { workspacePath, path, direction }),
+  deleteItem: (workspacePath: string, path: string) => invoke<Workspace>("delete_item", { workspacePath, path }),
+  readContainer: (workspacePath: string, path: string) =>
+    invoke<ContainerDoc>("read_container", { workspacePath, path }),
+  saveContainer: (workspacePath: string, path: string, doc: ContainerDoc) =>
+    invoke<ContainerDoc>("save_container", { workspacePath, path, doc }),
 
   readRequest: (workspacePath: string, path: string) =>
     invoke<RequestDoc>("read_request", { workspacePath, path }),
   saveRequest: (workspacePath: string, path: string, doc: RequestDoc) =>
     invoke<RequestDoc>("save_request", { workspacePath, path, doc }),
-  sendRequest: (request: SendRequest) => invoke<HttpResponse>("send_request", { request }),
+
+  secretStorageMode: () => invoke<StorageMode>("secret_storage_mode"),
+  createEnvironment: (workspacePath: string, name: string) =>
+    invoke<ItemChange>("create_environment", { workspacePath, name }),
+  readEnvironment: (workspacePath: string, path: string) =>
+    invoke<EnvironmentDoc>("read_environment", { workspacePath, path }),
+  saveEnvironment: (workspacePath: string, path: string, name: string, variables: EnvVariableSave[]) =>
+    invoke<EnvironmentDoc>("save_environment", { workspacePath, path, name, variables }),
+  deleteEnvironment: (workspacePath: string, path: string) =>
+    invoke<Workspace>("delete_environment", { workspacePath, path }),
+  revealSecret: (workspacePath: string, path: string, name: string) =>
+    invoke<string | null>("reveal_secret", { workspacePath, path, name }),
+
+  inspectRequest: (workspacePath: string, context: RequestContext, variables: Variable[]) =>
+    invoke<RequestInspection>("inspect_request", { workspacePath, context, variables }),
+  sendRequest: (workspacePath: string, context: RequestContext, request: SendRequest) =>
+    invoke<HttpResponse>("send_request", { workspacePath, context, request }),
   cancelRequest: (requestId: string) => invoke<boolean>("cancel_request", { requestId }),
   /** Shows a native save dialog; resolves to the saved path or null if cancelled. */
   saveResponseBody: (responseId: string) =>

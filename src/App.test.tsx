@@ -43,6 +43,7 @@ const settings: Settings = {
   theme: "system",
   recentWorkspaces: [{ path: "C:\\work\\orders", name: "Orders API", openedAt: 1 }],
   panelLayouts: {},
+  selectedEnvironments: {},
 };
 
 beforeEach(() => {
@@ -64,6 +65,21 @@ describe("App", () => {
     });
     expect(screen.getByRole("button", { name: "Open workspace" })).toBeInTheDocument();
     expect(screen.getByText("Orders API")).toBeInTheDocument();
+  });
+
+  it("focuses the name field when a name prompt opens", async () => {
+    ipcMock.getSettings.mockResolvedValue(settings);
+    await act(async () => {
+      render(<App />);
+    });
+    let result: Promise<string | null> = Promise.resolve(null);
+    act(() => {
+      result = useApp.getState().askName({ title: "New collection", label: "Name", initial: "", confirmLabel: "Create" });
+    });
+    const input = screen.getByRole("textbox", { name: "Name" });
+    expect(document.activeElement).toBe(input);
+    act(() => useApp.getState().namePrompt!.resolve("Orders"));
+    await expect(result).resolves.toBe("Orders");
   });
 
   it("shows the collection tree when a workspace is open", async () => {
@@ -90,6 +106,7 @@ describe("App", () => {
               children: [],
             },
           ],
+          environments: [],
           warnings: [{ path: "collections/Orders", message: "Missing _collection.json" }],
         },
       });

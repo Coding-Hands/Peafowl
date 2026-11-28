@@ -27,7 +27,7 @@ export function CloseTabDialog() {
         <Button onClick={() => resolve("cancel")}>Cancel</Button>
         <Button onClick={() => resolve("discard")}>Discard</Button>
         {canSave && (
-          <Button variant="primary" autoFocus onClick={() => resolve("save")}>
+          <Button variant="primary" data-autofocus onClick={() => resolve("save")}>
             Save
           </Button>
         )}

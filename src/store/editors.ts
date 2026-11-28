@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { ipc, newId, toAppError } from "../lib/ipc";
-import { emptyRequest, sameDoc } from "../lib/http";
-import type { AppError, HttpResponse, RequestDoc } from "../lib/types";
+import { emptyRequest, remapPath, sameDoc } from "../lib/http";
+import type { AppError, HttpResponse, RequestContext, RequestDoc, RequestInspection } from "../lib/types";
 
 /** Editing state for one request tab. */
 export interface Editor {
@@ -18,6 +18,14 @@ export interface Editor {
   inflight: string | null;
   response: HttpResponse | null;
   responseError: AppError | null;
+  /** Variables in scope and inherited headers, for display. */
+  inspection: RequestInspection | null;
+}
+
+/** Where a request is sent from: the workspace and selected environment. */
+export interface SendContext {
+  workspacePath: string;
+  environmentPath: string | null;
 }
 
 interface EditorsState {
@@ -27,9 +35,14 @@ interface EditorsState {
   openScratch: (key: string) => void;
   update: (key: string, recipe: (draft: RequestDoc) => RequestDoc) => void;
   save: (key: string, workspacePath: string) => Promise<boolean>;
-  send: (key: string) => Promise<void>;
+  send: (key: string, ctx: SendContext) => Promise<void>;
+  inspect: (key: string, ctx: SendContext) => Promise<void>;
   cancel: (key: string) => void;
   remove: (key: string) => void;
+  /** Re-keys editors after a file or folder was renamed or moved. */
+  remap: (from: string, to: string) => void;
+  /** Applies a rename done elsewhere (the tree) without losing other edits. */
+  setName: (key: string, name: string) => void;
   reset: () => void;
 }
 
@@ -52,6 +65,12 @@ const blankEditor = (filePath: string | null): Editor => ({
   inflight: null,
   response: null,
   responseError: null,
+  inspection: null,
+});
+
+const contextFor = (editor: Editor, ctx: SendContext): RequestContext => ({
+  requestPath: editor.filePath,
+  environmentPath: ctx.environmentPath,
 });
 
 export const useEditors = create<EditorsState>((set, get) => {
@@ -99,20 +118,40 @@ export const useEditors = create<EditorsState>((set, get) => {
       }
     },
 
-    send: async (key) => {
+    send: async (key, ctx) => {
       const editor = get().editors[key];
       if (!editor || editor.status !== "ready" || editor.inflight) return;
       const requestId = newId();
-      const { method, url, headers, body, settings } = editor.draft;
+      const { method, url, headers, body, settings, variables } = editor.draft;
       patch(key, { inflight: requestId, responseError: null });
       try {
-        const response = await ipc.sendRequest({ requestId, method, url, headers, body, settings });
+        const response = await ipc.sendRequest(ctx.workspacePath, contextFor(editor, ctx), {
+          requestId,
+          method,
+          url,
+          headers,
+          body,
+          settings,
+          variables,
+        });
         if (get().editors[key]?.inflight === requestId) patch(key, { inflight: null, response });
       } catch (err) {
         // Ignore results of requests that were cancelled or superseded.
         if (get().editors[key]?.inflight === requestId) {
           patch(key, { inflight: null, response: null, responseError: toAppError(err) });
         }
+      }
+    },
+
+    inspect: async (key, ctx) => {
+      const editor = get().editors[key];
+      if (!editor || editor.status !== "ready") return;
+      try {
+        const inspection = await ipc.inspectRequest(ctx.workspacePath, contextFor(editor, ctx), editor.draft.variables);
+        patch(key, { inspection });
+      } catch {
+        // Display-only: a broken folder file etc. surfaces when sending.
+        patch(key, { inspection: null });
       }
     },
 
@@ -129,6 +168,23 @@ export const useEditors = create<EditorsState>((set, get) => {
         const { [key]: _removed, ...rest } = s.editors;
         return { editors: rest };
       });
+    },
+
+    remap: (from, to) =>
+      set((s) => {
+        const editors: Record<string, Editor> = {};
+        for (const [key, editor] of Object.entries(s.editors)) {
+          const filePath = editor.filePath ? remapPath(editor.filePath, from, to) : null;
+          editors[remapPath(key, from, to)] = filePath === editor.filePath ? editor : { ...editor, filePath };
+        }
+        return { editors };
+      }),
+
+    setName: (key, name) => {
+      const editor = get().editors[key];
+      if (editor?.status !== "ready") return;
+      const draftName = editor.draft.name === editor.saved.name ? name : editor.draft.name;
+      patch(key, { saved: { ...editor.saved, name }, draft: { ...editor.draft, name: draftName } });
     },
 
     reset: () => {
