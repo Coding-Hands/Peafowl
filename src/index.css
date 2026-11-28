@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Semantic colour tokens. Components use these (bg-surface, text-muted, …)
+   instead of raw palette colours so light and dark themes stay in sync. */
+@theme {
+  --color-app: var(--app);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-danger: var(--danger);
+  --color-warn: var(--warn);
+  --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+}
+
+:root {
+  --app: #f6f7f9;
+  --surface: #ffffff;
+  --raised: #ffffff;
+  --hover: #eef0f3;
+  --line: #e2e5ea;
+  --fg: #1c2027;
+  --muted: #646b78;
+  --accent: #2563eb;
+  --accent-fg: #ffffff;
+  --danger: #c62828;
+  --warn: #a15c00;
+  color-scheme: light;
+}
+
+.dark {
+  --app: #121417;
+  --surface: #181b1f;
+  --raised: #1f2328;
+  --hover: #262b31;
+  --line: #2d3238;
+  --fg: #e6e8eb;
+  --muted: #9aa1ab;
+  --accent: #5b8def;
+  --accent-fg: #0b1020;
+  --danger: #ef6b6b;
+  --warn: #e0a84a;
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--app);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+  /* Desktop app: text selection only where it is useful (inputs, content). */
+  user-select: none;
+}
+
+input,
+textarea,
+.selectable {
+  user-select: text;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+
+/* Resizable panel separator. */
+[data-separator] {
+  width: 1px;
+  background: var(--line);
+  position: relative;
+}
+[data-separator]::after {
+  content: "";
+  position: absolute;
+  inset: 0 -3px;
+}
+[data-separator="hover"],
+[data-separator="active"],
+[data-separator="focus"] {
+  background: var(--accent);
+}

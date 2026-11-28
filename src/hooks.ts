@@ -1,0 +1,72 @@
+import { useEffect, useState } from "react";
+import { useApp } from "./store/app";
+import { resolveTheme } from "./lib/utils";
+
+const DARK_QUERY = "(prefers-color-scheme: dark)";
+
+/** Applies the effective theme to <html>, following the OS when set to "system". */
+export function useThemeClass() {
+  const theme = useApp((s) => s.settings?.theme ?? "system");
+  const [systemDark, setSystemDark] = useState(() => window.matchMedia(DARK_QUERY).matches);
+
+  useEffect(() => {
+    const mq = window.matchMedia(DARK_QUERY);
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", resolveTheme(theme, systemDark) === "dark");
+  }, [theme, systemDark]);
+}
+
+/** True when a modal (settings, initialize) is open and should own the keyboard. */
+function modalOpen(): boolean {
+  return document.querySelector("dialog[open]") !== null;
+}
+
+/**
+ * Global shortcuts. "Mod" is Ctrl on Windows/Linux and Cmd on macOS.
+ *   Mod+K  command palette     Mod+,  settings
+ *   Mod+O  open workspace      Mod+R  reload workspace
+ *   Mod+W  close tab
+ */
+export function useGlobalShortcuts() {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      const s = useApp.getState();
+      const key = e.key.toLowerCase();
+
+      if (key === "k") {
+        e.preventDefault();
+        if (!modalOpen()) s.setPaletteOpen(!s.paletteOpen);
+        return;
+      }
+      if (s.paletteOpen || modalOpen()) return;
+
+      switch (key) {
+        case ",":
+          e.preventDefault();
+          s.setSettingsOpen(true);
+          break;
+        case "o":
+          e.preventDefault();
+          void s.openWorkspaceWithPicker();
+          break;
+        case "r":
+          // Also stops the webview from reloading the whole app.
+          e.preventDefault();
+          void s.reloadWorkspace();
+          break;
+        case "w":
+          e.preventDefault();
+          if (s.activeTab) s.closeTab(s.activeTab);
+          break;
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+}

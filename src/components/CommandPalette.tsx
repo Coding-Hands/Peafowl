@@ -1,0 +1,151 @@
+import { Command } from "cmdk";
+import { useMemo, type ReactNode } from "react";
+import { FileText, FolderOpen, FolderPlus, Monitor, Moon, RefreshCw, Settings, Sun, X } from "lucide-react";
+import { selectRecent, useApp } from "../store/app";
+import type { TreeNode } from "../lib/types";
+import { methodClass, methodLabel, shortcutLabel } from "../lib/utils";
+
+function flattenRequests(nodes: TreeNode[], trail: string[] = []): { node: TreeNode; trail: string }[] {
+  return nodes.flatMap((n) =>
+    n.kind === "request"
+      ? [{ node: n, trail: trail.join(" / ") }]
+      : flattenRequests(n.children, [...trail, n.name]),
+  );
+}
+
+export function CommandPalette() {
+  const open = useApp((s) => s.paletteOpen);
+  const setOpen = useApp((s) => s.setPaletteOpen);
+  const workspace = useApp((s) => s.workspace);
+  const recent = useApp(selectRecent);
+  const actions = useApp.getState();
+
+  const requests = useMemo(
+    () => (workspace ? flattenRequests(workspace.collections) : []),
+    [workspace],
+  );
+
+  /** Closes the palette, then runs the action. */
+  const run = (action: () => unknown) => () => {
+    setOpen(false);
+    void action();
+  };
+
+  return (
+    <Command.Dialog
+      open={open}
+      onOpenChange={setOpen}
+      label="Command palette"
+      overlayClassName="fixed inset-0 bg-black/40"
+      contentClassName="fixed top-[15%] left-1/2 w-[560px] max-w-[calc(100vw-2rem)] -translate-x-1/2 overflow-hidden rounded-lg border border-line bg-raised text-fg shadow-2xl"
+    >
+      <Command.Input
+        placeholder="Type a command or search requests…"
+        className="h-11 w-full border-b border-line bg-transparent px-4 outline-none placeholder:text-muted"
+      />
+      <Command.List className="max-h-[360px] overflow-auto p-1.5">
+        <Command.Empty className="px-3 py-6 text-center text-muted">No results.</Command.Empty>
+
+        {requests.length > 0 && (
+          <Command.Group heading="Requests" className={groupClass}>
+            {requests.map(({ node, trail }) => (
+              <Item
+                key={node.path}
+                value={`request ${trail} ${node.name} ${node.method ?? ""} ${node.path}`}
+                onSelect={run(() => actions.openRequest(node.path))}
+                icon={
+                  <span className={`w-8 font-mono text-[10px] font-semibold ${methodClass(node.method)}`}>
+                    {methodLabel(node.method)}
+                  </span>
+                }
+                hint={trail}
+              >
+                {node.name}
+              </Item>
+            ))}
+          </Command.Group>
+        )}
+
+        <Command.Group heading="Workspace" className={groupClass}>
+          <Item icon={<FolderOpen className="size-4" />} onSelect={run(actions.openWorkspaceWithPicker)}>
+            Open workspace…
+          </Item>
+          <Item icon={<FolderPlus className="size-4" />} onSelect={run(actions.createWorkspaceWithPicker)}>
+            New workspace…
+          </Item>
+          {workspace && (
+            <>
+              <Item icon={<RefreshCw className="size-4" />} onSelect={run(actions.reloadWorkspace)} hint={shortcutLabel("Mod+R")}>
+                Reload workspace from disk
+              </Item>
+              <Item icon={<X className="size-4" />} onSelect={run(actions.closeWorkspace)}>
+                Close workspace
+              </Item>
+            </>
+          )}
+        </Command.Group>
+
+        {recent.length > 0 && (
+          <Command.Group heading="Recent workspaces" className={groupClass}>
+            {recent.map((r) => (
+              <Item
+                key={r.path}
+                value={`recent ${r.name} ${r.path}`}
+                icon={<FileText className="size-4" />}
+                onSelect={run(() => actions.openWorkspaceAt(r.path))}
+                hint={r.path}
+              >
+                {r.name}
+              </Item>
+            ))}
+          </Command.Group>
+        )}
+
+        <Command.Group heading="Preferences" className={groupClass}>
+          <Item icon={<Settings className="size-4" />} onSelect={run(() => actions.setSettingsOpen(true))} hint={shortcutLabel("Mod+,")}>
+            Open settings
+          </Item>
+          <Item icon={<Monitor className="size-4" />} onSelect={run(() => actions.setTheme("system"))}>
+            Theme: System
+          </Item>
+          <Item icon={<Sun className="size-4" />} onSelect={run(() => actions.setTheme("light"))}>
+            Theme: Light
+          </Item>
+          <Item icon={<Moon className="size-4" />} onSelect={run(() => actions.setTheme("dark"))}>
+            Theme: Dark
+          </Item>
+        </Command.Group>
+      </Command.List>
+    </Command.Dialog>
+  );
+}
+
+const groupClass =
+  "[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-muted";
+
+function Item({
+  children,
+  icon,
+  hint,
+  value,
+  onSelect,
+}: {
+  children: ReactNode;
+  icon: ReactNode;
+  hint?: string;
+  value?: string;
+  onSelect: () => void;
+}) {
+  return (
+    <Command.Item
+      value={value}
+      onSelect={onSelect}
+      className="flex h-9 cursor-default items-center gap-2.5 rounded-md px-2.5 text-fg data-[selected=true]:bg-hover"
+    >
+      <span className="flex shrink-0 items-center text-muted">{icon}</span>
+      {/* The label keeps its width; a long hint (such as a path) truncates instead. */}
+      <span className="max-w-[60%] shrink-0 truncate">{children}</span>
+      {hint && <span className="ml-auto min-w-0 truncate pl-4 text-xs text-muted">{hint}</span>}
+    </Command.Item>
+  );
+}

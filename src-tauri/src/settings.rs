@@ -1,0 +1,216 @@
+//! Application preferences, stored as local JSON in the app config directory.
+//!
+//! Plan §5.1: preferences, window layout and recent workspaces are local-only
+//! and never tracked in Git. SQLite is reserved for request history (M2+).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::AppResult;
+use crate::fsutil::{read_json, to_pretty_json, write_atomic};
+
+const MAX_RECENT: usize = 10;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentWorkspace {
+    pub path: String,
+    pub name: String,
+    /// Unix time in milliseconds.
+    pub opened_at: u64,
+}
+
+/// Panel sizes keyed by layout group ID, then panel ID (percentages).
+pub type PanelLayouts = BTreeMap<String, BTreeMap<String, f64>>;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub theme: Theme,
+    pub recent_workspaces: Vec<RecentWorkspace>,
+    pub panel_layouts: PanelLayouts,
+}
+
+/// Fields the frontend may change directly. Recent workspaces are managed by
+/// the workspace commands, not set wholesale from the UI.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsPatch {
+    pub theme: Option<Theme>,
+    pub panel_layout: Option<PanelLayoutPatch>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelLayoutPatch {
+    pub group_id: String,
+    pub layout: BTreeMap<String, f64>,
+}
+
+pub struct SettingsStore {
+    path: PathBuf,
+    settings: Mutex<Settings>,
+}
+
+impl SettingsStore {
+    /// Loads settings from `path`. A missing or unreadable file falls back to
+    /// defaults so a corrupted config never prevents the app from starting.
+    pub fn load(path: PathBuf) -> Self {
+        let settings = if path.exists() {
+            read_json::<Settings>(&path).unwrap_or_else(|err| {
+                eprintln!("Ignoring unreadable settings at {}: {err}", path.display());
+                Settings::default()
+            })
+        } else {
+            Settings::default()
+        };
+        Self {
+            path,
+            settings: Mutex::new(settings),
+        }
+    }
+
+    pub fn get(&self) -> Settings {
+        self.lock().clone()
+    }
+
+    pub fn apply_patch(&self, patch: SettingsPatch) -> AppResult<Settings> {
+        self.update(|s| {
+            if let Some(theme) = patch.theme {
+                s.theme = theme;
+            }
+            if let Some(PanelLayoutPatch { group_id, layout }) = patch.panel_layout {
+                s.panel_layouts.insert(group_id, layout);
+            }
+        })
+    }
+
+    pub fn record_recent(&self, path: &Path, name: &str, now_ms: u64) -> AppResult<Settings> {
+        let path = path.display().to_string();
+        let name = name.to_string();
+        self.update(move |s| {
+            s.recent_workspaces.retain(|r| !same_path(&r.path, &path));
+            s.recent_workspaces.insert(
+                0,
+                RecentWorkspace {
+                    path,
+                    name,
+                    opened_at: now_ms,
+                },
+            );
+            s.recent_workspaces.truncate(MAX_RECENT);
+        })
+    }
+
+    pub fn remove_recent(&self, path: &str) -> AppResult<Settings> {
+        self.update(|s| s.recent_workspaces.retain(|r| !same_path(&r.path, path)))
+    }
+
+    fn update(&self, f: impl FnOnce(&mut Settings)) -> AppResult<Settings> {
+        let mut guard = self.lock();
+        let mut next = guard.clone();
+        f(&mut next);
+        write_atomic(&self.path, &to_pretty_json(&next)?)?;
+        *guard = next.clone();
+        Ok(next)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Settings> {
+        // A panic while holding the lock leaves valid data behind, so recover.
+        self.settings.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Windows paths are case-insensitive; elsewhere compare exactly.
+fn same_path(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> (tempfile::TempDir, SettingsStore) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::load(dir.path().join("settings.json"));
+        (dir, store)
+    }
+
+    #[test]
+    fn defaults_when_missing() {
+        let (_dir, store) = store();
+        assert_eq!(store.get(), Settings::default());
+    }
+
+    #[test]
+    fn corrupt_file_falls_back_to_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, "{ not json").unwrap();
+        assert_eq!(SettingsStore::load(path).get(), Settings::default());
+    }
+
+    #[test]
+    fn patch_persists_and_reloads() {
+        let (dir, store) = store();
+        store
+            .apply_patch(SettingsPatch {
+                theme: Some(Theme::Dark),
+                panel_layout: Some(PanelLayoutPatch {
+                    group_id: "main".into(),
+                    layout: BTreeMap::from([("sidebar".into(), 25.0), ("content".into(), 75.0)]),
+                }),
+            })
+            .unwrap();
+        let reloaded = SettingsStore::load(dir.path().join("settings.json")).get();
+        assert_eq!(reloaded.theme, Theme::Dark);
+        assert_eq!(reloaded.panel_layouts["main"]["sidebar"], 25.0);
+    }
+
+    #[test]
+    fn recent_workspaces_dedupe_and_cap() {
+        let (_dir, store) = store();
+        for i in 0..12 {
+            store
+                .record_recent(Path::new(&format!("/ws/{i}")), &format!("ws{i}"), i)
+                .unwrap();
+        }
+        let s = store.record_recent(Path::new("/ws/5"), "ws5", 100).unwrap();
+        assert_eq!(s.recent_workspaces.len(), MAX_RECENT);
+        assert_eq!(s.recent_workspaces[0].path, "/ws/5");
+        assert_eq!(
+            s.recent_workspaces
+                .iter()
+                .filter(|r| r.path == "/ws/5")
+                .count(),
+            1
+        );
+
+        let s = store.remove_recent("/ws/5").unwrap();
+        assert!(s.recent_workspaces.iter().all(|r| r.path != "/ws/5"));
+    }
+
+    #[test]
+    fn unknown_fields_are_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{ "theme": "light", "futureField": 1 }"#).unwrap();
+        assert_eq!(SettingsStore::load(path).get().theme, Theme::Light);
+    }
+}

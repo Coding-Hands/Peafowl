@@ -1,0 +1,71 @@
+import { useEffect } from "react";
+import { Group, Panel, Separator } from "react-resizable-panels";
+import { useApp } from "./store/app";
+import { useGlobalShortcuts, useThemeClass } from "./hooks";
+import { CollectionTree } from "./components/CollectionTree";
+import { CommandPalette } from "./components/CommandPalette";
+import { ErrorBanner } from "./components/ErrorBanner";
+import { InitWorkspaceDialog } from "./components/InitWorkspaceDialog";
+import { SettingsDialog } from "./components/SettingsDialog";
+import { TabBar, TabContent } from "./components/Tabs";
+import { TopBar } from "./components/TopBar";
+import { WelcomeScreen } from "./components/WelcomeScreen";
+
+const MAIN_LAYOUT = "main";
+
+export default function App() {
+  const settingsLoaded = useApp((s) => s.settings !== null);
+  const hasWorkspace = useApp((s) => s.workspace !== null);
+  const loadSettings = useApp((s) => s.loadSettings);
+
+  useThemeClass();
+  useGlobalShortcuts();
+
+  useEffect(() => {
+    void loadSettings();
+  }, [loadSettings]);
+
+  return (
+    <div className="flex h-full flex-col">
+      <TopBar />
+      <ErrorBanner />
+      <main className="min-h-0 flex-1">
+        {/* Wait for settings so the saved panel layout is applied on first render. */}
+        {settingsLoaded && (hasWorkspace ? <WorkspaceView /> : <WelcomeScreen />)}
+      </main>
+      <CommandPalette />
+      <SettingsDialog />
+      <InitWorkspaceDialog />
+    </div>
+  );
+}
+
+function WorkspaceView() {
+  const savedLayout = useApp((s) => s.settings?.panelLayouts[MAIN_LAYOUT]);
+  const savePanelLayout = useApp((s) => s.savePanelLayout);
+
+  return (
+    <Group
+      id={MAIN_LAYOUT}
+      orientation="horizontal"
+      defaultLayout={savedLayout}
+      onLayoutChanged={(layout, meta) => {
+        if (meta.isUserInteraction) void savePanelLayout(MAIN_LAYOUT, meta.requestedLayout ?? layout);
+      }}
+      className="h-full"
+    >
+      <Panel id="sidebar" defaultSize="22" minSize={180} maxSize="45" className="bg-surface">
+        <CollectionTree />
+      </Panel>
+      <Separator />
+      <Panel id="content" minSize="40">
+        <div className="flex h-full flex-col">
+          <TabBar />
+          <div className="min-h-0 flex-1">
+            <TabContent />
+          </div>
+        </div>
+      </Panel>
+    </Group>
+  );
+}

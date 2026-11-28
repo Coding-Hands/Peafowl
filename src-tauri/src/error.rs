@@ -1,0 +1,62 @@
+use serde::Serialize;
+
+/// Errors returned to the frontend over IPC.
+///
+/// Serialized as `{ "kind": "...", "message": "..." }` so the UI can branch on
+/// `kind` (for example, offering to initialize a folder that is not yet a
+/// workspace) while still showing a readable message.
+#[derive(Debug, thiserror::Error)]
+pub enum AppError {
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("Invalid JSON in {path}: {source}")]
+    Json {
+        path: String,
+        #[source]
+        source: serde_json::Error,
+    },
+
+    #[error("The folder does not exist or is not a directory: {0}")]
+    NotADirectory(String),
+
+    #[error("This folder is not a workspace yet (no api-client.json found): {0}")]
+    NotAWorkspace(String),
+
+    #[error("This folder is already a workspace: {0}")]
+    AlreadyAWorkspace(String),
+
+    #[error(
+        "This workspace uses format version {found}, but this version of the app supports up to {supported}. Update the app to open it."
+    )]
+    UnsupportedFormatVersion { found: u32, supported: u32 },
+
+    #[error("{0}")]
+    InvalidInput(String),
+}
+
+impl AppError {
+    fn kind(&self) -> &'static str {
+        match self {
+            AppError::Io(_) => "io",
+            AppError::Json { .. } => "invalidJson",
+            AppError::NotADirectory(_) => "notADirectory",
+            AppError::NotAWorkspace(_) => "notAWorkspace",
+            AppError::AlreadyAWorkspace(_) => "alreadyAWorkspace",
+            AppError::UnsupportedFormatVersion { .. } => "unsupportedFormatVersion",
+            AppError::InvalidInput(_) => "invalidInput",
+        }
+    }
+}
+
+impl Serialize for AppError {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut s = serializer.serialize_struct("AppError", 2)?;
+        s.serialize_field("kind", self.kind())?;
+        s.serialize_field("message", &self.to_string())?;
+        s.end()
+    }
+}
+
+pub type AppResult<T> = Result<T, AppError>;
