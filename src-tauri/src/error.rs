@@ -63,6 +63,22 @@ pub enum AppError {
 
     #[error("{0}")]
     Auth(String),
+
+    #[error("{0}")]
+    Git(String),
+
+    #[error(
+        "Git is not installed or not on the PATH. Install Git (https://git-scm.com/downloads) and restart the app."
+    )]
+    GitMissing,
+
+    #[error(
+        "Your branch and the remote branch have diverged, so they can't be fast-forwarded. Merge the remote changes, or resolve it with your Git tool."
+    )]
+    GitDiverged,
+
+    #[error("Git doesn't know who you are yet. Set your name and email for commits.")]
+    GitIdentityMissing,
 }
 
 impl AppError {
@@ -84,6 +100,10 @@ impl AppError {
             AppError::Http(_) => "http",
             AppError::NotFound(_) => "notFound",
             AppError::Auth(_) => "auth",
+            AppError::Git(_) => "git",
+            AppError::GitMissing => "gitMissing",
+            AppError::GitDiverged => "gitDiverged",
+            AppError::GitIdentityMissing => "gitIdentityMissing",
         }
     }
 }

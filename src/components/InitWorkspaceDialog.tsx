@@ -35,7 +35,8 @@ export function InitWorkspaceDialog() {
             <code className="font-mono text-fg">collections/</code> and{" "}
             <code className="font-mono text-fg">environments/</code>, and adds{" "}
             <code className="font-mono text-fg">*.local.json</code> to{" "}
-            <code className="font-mono text-fg">.gitignore</code>. Existing files are not changed.
+            <code className="font-mono text-fg">.gitignore</code> and an LF line-ending rule for JSON files to{" "}
+            <code className="font-mono text-fg">.gitattributes</code>. Existing files are not changed.
           </p>
           <div className="selectable truncate rounded-md bg-surface px-2 py-1.5 font-mono text-xs text-muted">
             {pending.path}

@@ -1,4 +1,4 @@
-import { FolderOpen, FolderPlus, X } from "lucide-react";
+import { FolderOpen, FolderPlus, GitBranch, X } from "lucide-react";
 import { selectRecent, useApp } from "../store/app";
 import { shortcutLabel } from "../lib/utils";
 import { Button, IconButton, Kbd } from "./ui";
@@ -28,6 +28,10 @@ export function WelcomeScreen() {
           <Button onClick={createWorkspaceWithPicker} disabled={busy}>
             <FolderPlus className="size-4" />
             New workspace
+          </Button>
+          <Button onClick={() => useApp.getState().setCloneOpen(true)} disabled={busy}>
+            <GitBranch className="size-4" />
+            Clone repository
           </Button>
         </div>
 

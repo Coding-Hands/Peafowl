@@ -5,6 +5,7 @@ import {
   FileText,
   FolderOpen,
   FolderPlus,
+  GitBranch,
   Monitor,
   Moon,
   Plus,
@@ -146,6 +147,14 @@ export function CommandPalette() {
               </Item>
             </>
           )}
+          {workspace && (
+            <Item icon={<GitBranch className="size-4" />} onSelect={run(actions.openGit)}>
+              Source control (Git)
+            </Item>
+          )}
+          <Item icon={<GitBranch className="size-4" />} onSelect={run(() => actions.setCloneOpen(true))}>
+            Clone repository…
+          </Item>
           <Item icon={<FolderOpen className="size-4" />} onSelect={run(actions.openWorkspaceWithPicker)}>
             Open workspace…
           </Item>

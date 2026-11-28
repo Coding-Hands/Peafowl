@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Layers, Plus, Settings2, SlidersHorizontal, X, Folder } from "lucide-react";
+import { Folder, GitBranch, Layers, Plus, Settings2, SlidersHorizontal, X } from "lucide-react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { nodeForPath, selectedEnvironment, useApp, type Tab } from "../store/app";
 import { isDocDirty, useDocs } from "../store/docs";
@@ -8,6 +8,7 @@ import type { ContainerDoc } from "../lib/types";
 import type { EnvDraft } from "../store/docs";
 import { cn, methodClass, methodLabel, shortcutLabel } from "../lib/utils";
 import { ContainerEditor, EnvironmentEditor, WorkspaceSettingsEditor } from "./DocEditors";
+import { GitPanel } from "./GitPanel";
 import { RequestEditor } from "./RequestEditor";
 import { ResponseViewer } from "./ResponseViewer";
 import { Button, IconButton, Kbd } from "./ui";
@@ -46,6 +47,8 @@ function useTabLabel(tab: Tab): { name: string; badge: React.ReactNode } {
         name: "Workspace settings",
         badge: <Settings2 className="size-3.5 text-muted" />,
       };
+    case "git":
+      return { name: "Source control", badge: <GitBranch className="size-3.5 text-muted" /> };
   }
 }
 
@@ -144,6 +147,8 @@ export function TabContent() {
       return <EnvironmentEditor key={tab.key} tab={tab} />;
     case "workspace":
       return <WorkspaceSettingsEditor key={tab.key} tab={tab} />;
+    case "git":
+      return <GitPanel />;
   }
 }
 

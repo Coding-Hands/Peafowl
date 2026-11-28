@@ -18,7 +18,79 @@ export interface Settings {
   panelLayouts: Record<string, PanelLayout>;
   /** Selected environment path per workspace path (local only). */
   selectedEnvironments: Record<string, string>;
+  /** HTTPS Git hosts with an app-stored access token. */
+  gitHosts: GitHost[];
 }
+
+export interface GitHost {
+  host: string;
+  username: string;
+}
+
+// --- Git (src-tauri/src/git.rs, git_commands.rs) -------------------------------------
+
+export interface FileChange {
+  /** Repository-relative. */
+  path: string;
+  origPath: string | null;
+  /** Staged status: ".", "M", "A", "D", "R", "C", "T", "U". */
+  index: string;
+  /** Unstaged status ("?" for untracked). */
+  worktree: string;
+  untracked: boolean;
+  conflicted: boolean;
+}
+
+export interface GitStatus {
+  branch: string | null;
+  detached: boolean;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  merging: boolean;
+  files: FileChange[];
+}
+
+export interface GitBranches {
+  current: string | null;
+  local: { name: string; upstream: string | null }[];
+  remote: string[];
+}
+
+export interface RepoInfo {
+  root: string;
+  workspacePrefix: string;
+  status: GitStatus;
+  otherStaged: number;
+  branches: GitBranches;
+  identity: { name: string; email: string };
+  remoteUrl: string | null;
+}
+
+export interface GitOverview {
+  version: string | null;
+  versionOk: boolean;
+  repo: RepoInfo | null;
+}
+
+export interface GitCommit {
+  hash: string;
+  short: string;
+  author: string;
+  date: string;
+  subject: string;
+}
+
+export interface SecretFinding {
+  path: string;
+  line: number | null;
+  rule: string;
+  excerpt: string;
+}
+
+export type CommitOutcome =
+  | { outcome: "committed"; short: string }
+  | { outcome: "needsConfirmation"; findings: SecretFinding[] };
 
 export interface SettingsPatch {
   theme?: Theme;
@@ -311,6 +383,10 @@ export type AppErrorKind =
   | "http"
   | "notFound"
   | "auth"
+  | "git"
+  | "gitMissing"
+  | "gitDiverged"
+  | "gitIdentityMissing"
   | "unknown";
 
 export interface AppError {

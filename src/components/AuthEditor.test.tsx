@@ -36,7 +36,7 @@ beforeEach(() => {
       environments: [{ id: "e", name: "Dev", path: "environments/Dev.json" }],
       warnings: [],
     },
-    settings: { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {} },
+    settings: { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [] },
     error: null,
     namePrompt: null,
   });
@@ -74,7 +74,7 @@ describe("AuthEditor", () => {
 
   it("moves a literal value into a secret variable", async () => {
     useApp.setState({
-      settings: { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: { "/ws": "environments/Dev.json" } },
+      settings: { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: { "/ws": "environments/Dev.json" }, gitHosts: [] },
     });
     ipcMock.addEnvironmentSecret.mockResolvedValue({});
     render(<Harness initial={{ type: "basic", username: "u", password: "hunter2" }} />);

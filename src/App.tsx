@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { useApp } from "./store/app";
 import { useCloseGuard, useGlobalShortcuts, useThemeClass } from "./hooks";
+import { CloneDialog } from "./components/CloneDialog";
 import { CloseTabDialog } from "./components/CloseTabDialog";
 import { MoveDialog } from "./components/MoveDialog";
 import { NamePromptDialog } from "./components/NamePromptDialog";
@@ -45,8 +46,15 @@ export default function App() {
       <CloseTabDialog />
       <NamePromptDialog />
       <MoveDialog />
+      <CloneDialogHost />
     </div>
   );
+}
+
+function CloneDialogHost() {
+  const open = useApp((s) => s.cloneOpen);
+  const setOpen = useApp((s) => s.setCloneOpen);
+  return <CloneDialog open={open} onClose={() => setOpen(false)} />;
 }
 
 function WorkspaceView() {

@@ -4,7 +4,7 @@ An open-source, local-first desktop API client. Collections are plain files
 designed to live in Git, so teams collaborate with the Git hosting they
 already use. No account, server or subscription is required.
 
-> **Status:** early development, milestone M4 (authentication). The product and technical plan is in
+> **Status:** early development, milestone M5 (Git integration). The product and technical plan is in
 > [api_client_product_technical_plan.md](api_client_product_technical_plan.md).
 > "CHAPI Client" is a working name.
 
@@ -92,9 +92,33 @@ already use. No account, server or subscription is required.
   `{{variable}}`.
 - Generated code includes the request's auth.
 
-**Not yet:** OAuth device-code and password grants, runtime variables set by
-scripts (M7), request history and a persistent cookie jar, HTML preview,
-client certificates and manual proxy settings.
+**Git (M5)**
+
+- Uses your installed Git (2.25 or newer), so behaviour matches your
+  terminal: same config, credential helper, SSH agent and hooks.
+- Source control tab (top-bar branch button or the palette): changes in this
+  workspace (or the whole repository), stage, unstage, discard (new files go
+  to the trash), diffs, commit, history, ahead/behind, fetch, pull, push,
+  switch and create branches. Initialize a repository, or clone one from the
+  welcome screen.
+- Safe by default: pull only fast-forwards; merging diverged branches is an
+  explicit button, and a conflicted merge can be aborted. Git's own refusal
+  to overwrite local changes is shown as-is. Network operations time out and
+  can be cancelled, and Git never waits on a hidden prompt.
+- Before each commit, staged changes are scanned for likely secrets (private
+  keys, cloud and GitHub tokens, JWTs, credentials typed into auth fields,
+  secret values in environment files, `*.local.json` files). Findings need
+  an explicit "Commit anyway".
+- Optional access tokens per HTTPS host (Settings), stored in the OS
+  credential store and passed to Git through `GIT_ASKPASS`, never in URLs.
+- New workspaces get a `.gitattributes` rule keeping JSON files LF, so diffs
+  stay clean across Windows, macOS and Linux.
+
+**Not yet:** resolving merge conflicts inside the app (planned for the
+release candidate; use your editor for now), managing remotes, SSH key
+passphrase prompts (use ssh-agent), OAuth device-code and password grants,
+runtime variables set by scripts (M7), request history and a persistent
+cookie jar, HTML preview, client certificates and manual proxy settings.
 
 ### Keyboard shortcuts
 
@@ -173,6 +197,9 @@ Build a debug binary without installers: `pnpm tauri build --debug --no-bundle`.
 | `src-tauri/src/auth.rs` | Auth types, inheritance, Basic/Bearer/API key |
 | `src-tauri/src/oauth.rs` | OAuth 2.0 flows (PKCE, loopback redirect), token storage and refresh |
 | `src-tauri/src/sending.rs` | Applies a request's effective auth when sending |
+| `src-tauri/src/git.rs` | Git CLI runner, status parsing and operations |
+| `src-tauri/src/git_commands.rs` | Git commands for the UI, askpass helper |
+| `src-tauri/src/secret_scan.rs` | Pre-commit secret scan |
 | `src-tauri/src/context.rs` | Variable scopes and inherited headers for a request |
 | `src-tauri/src/env.rs` | Environments, local overrides and secret handling |
 | `src-tauri/src/secrets.rs` | OS credential store with session-only fallback |

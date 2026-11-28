@@ -23,6 +23,7 @@ pub const COLLECTION_META: &str = "_collection.json";
 pub const FOLDER_META: &str = "_folder.json";
 pub const REQUEST_SUFFIX: &str = ".request.json";
 pub const LOCAL_OVERRIDE_PATTERN: &str = "*.local.json";
+pub const JSON_ATTRIBUTES: &str = "*.json text eol=lf";
 
 /// Highest collection format version this build understands.
 pub const SUPPORTED_FORMAT_VERSION: u32 = 1;
@@ -400,7 +401,18 @@ pub fn init(dir: &Path, name: &str) -> AppResult<Workspace> {
     };
     fs::create_dir_all(dir.join(COLLECTIONS_DIR))?;
     fs::create_dir_all(dir.join(ENVIRONMENTS_DIR))?;
-    ensure_gitignore_entry(&dir.join(".gitignore"), LOCAL_OVERRIDE_PATTERN)?;
+    ensure_line(
+        &dir.join(".gitignore"),
+        LOCAL_OVERRIDE_PATTERN,
+        "# Per-user environment overrides (never commit)",
+    )?;
+    // Keep LF line endings in Git for every OS, so collections diff cleanly
+    // even when someone has core.autocrlf enabled.
+    ensure_line(
+        &dir.join(".gitattributes"),
+        JSON_ATTRIBUTES,
+        "# API client files: always LF in the repository",
+    )?;
     // Written last so a failure above never leaves a half-initialized workspace
     // that looks valid.
     write_atomic(&dir.join(MANIFEST_FILE), &to_pretty_json(&manifest)?)?;
@@ -410,13 +422,15 @@ pub fn init(dir: &Path, name: &str) -> AppResult<Workspace> {
 
 /// Appends `pattern` to a `.gitignore` unless an identical line already exists.
 /// Existing content and line endings are preserved.
-fn ensure_gitignore_entry(path: &Path, pattern: &str) -> AppResult<()> {
+/// Appends `line` (with a comment above it) to a text file unless an
+/// identical line already exists. Existing content and line endings are kept.
+fn ensure_line(path: &Path, line: &str, comment: &str) -> AppResult<()> {
     let existing = match fs::read_to_string(path) {
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e.into()),
     };
-    if existing.lines().any(|l| l.trim() == pattern) {
+    if existing.lines().any(|l| l.trim() == line) {
         return Ok(());
     }
     let newline = if existing.contains("\r\n") {
@@ -428,9 +442,9 @@ fn ensure_gitignore_entry(path: &Path, pattern: &str) -> AppResult<()> {
     if !next.is_empty() && !next.ends_with('\n') {
         next.push_str(newline);
     }
-    next.push_str("# Per-user environment overrides (never commit)");
+    next.push_str(comment);
     next.push_str(newline);
-    next.push_str(pattern);
+    next.push_str(line);
     next.push_str(newline);
     write_atomic(path, &next)
 }
@@ -594,6 +608,8 @@ mod tests {
 
         let gitignore = fs::read_to_string(dir.path().join(".gitignore")).unwrap();
         assert!(gitignore.lines().any(|l| l == LOCAL_OVERRIDE_PATTERN));
+        let attrs = fs::read_to_string(dir.path().join(".gitattributes")).unwrap();
+        assert!(attrs.lines().any(|l| l == JSON_ATTRIBUTES));
 
         assert!(matches!(
             init(dir.path(), "Again"),
@@ -621,8 +637,8 @@ mod tests {
         let path = dir.path().join(".gitignore");
         fs::write(&path, "target\r\nnode_modules").unwrap();
 
-        ensure_gitignore_entry(&path, LOCAL_OVERRIDE_PATTERN).unwrap();
-        ensure_gitignore_entry(&path, LOCAL_OVERRIDE_PATTERN).unwrap();
+        ensure_line(&path, LOCAL_OVERRIDE_PATTERN, "# c").unwrap();
+        ensure_line(&path, LOCAL_OVERRIDE_PATTERN, "# c").unwrap();
 
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.starts_with("target\r\nnode_modules\r\n"));

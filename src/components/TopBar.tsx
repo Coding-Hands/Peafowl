@@ -1,4 +1,6 @@
-import { FolderOpen, RefreshCw, Search, Settings, SlidersHorizontal } from "lucide-react";
+import { useEffect } from "react";
+import { FolderOpen, GitBranch, RefreshCw, Search, Settings, SlidersHorizontal } from "lucide-react";
+import { useGit } from "../store/git";
 import { selectedEnvironment, selectEnvironments, useApp } from "../store/app";
 import { cn, shortcutLabel } from "../lib/utils";
 import { IconButton, Kbd } from "./ui";
@@ -33,6 +35,7 @@ export function TopBar() {
         <Kbd>{shortcutLabel("Mod+K")}</Kbd>
       </button>
 
+      {workspace && <GitButton />}
       {workspace && <EnvironmentSelect />}
       {workspace && (
         <IconButton label={`Reload workspace (${shortcutLabel("Mod+R")})`} onClick={reloadWorkspace} disabled={busy}>
@@ -43,6 +46,59 @@ export function TopBar() {
         <Settings className="size-4" />
       </IconButton>
     </header>
+  );
+}
+
+/**
+ * Branch and change count; opens the Source control tab. Keeps Git status
+ * fresh: on workspace open, after saves, and when the window regains focus.
+ */
+function GitButton() {
+  const workspacePath = useApp((s) => s.workspace?.path);
+  const contextVersion = useApp((s) => s.contextVersion);
+  const openGit = useApp((s) => s.openGit);
+  const overview = useGit((s) => s.overview);
+
+  useEffect(() => {
+    useGit.getState().reset();
+  }, [workspacePath]);
+  useEffect(() => {
+    const timer = setTimeout(() => void useGit.getState().refresh(), 300);
+    return () => clearTimeout(timer);
+  }, [workspacePath, contextVersion]);
+  useEffect(() => {
+    const onFocus = () => void useGit.getState().refresh();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
+
+  const repo = overview?.repo;
+  const changes = repo?.status.files.length ?? 0;
+  let label = "Git";
+  if (overview && !overview.version) label = "Git not installed";
+  else if (overview && !repo) label = "No repository";
+  else if (repo) label = repo.status.detached ? "detached" : (repo.branches.current ?? repo.status.branch ?? "");
+
+  return (
+    <button
+      type="button"
+      onClick={openGit}
+      title="Source control"
+      className="flex h-7 max-w-56 items-center gap-1.5 rounded-md px-2 text-muted hover:bg-hover hover:text-fg"
+    >
+      <GitBranch className="size-3.5 shrink-0" />
+      <span className="truncate">{label}</span>
+      {repo && (repo.status.ahead > 0 || repo.status.behind > 0) && (
+        <span className="shrink-0 text-xs">
+          ↑{repo.status.ahead} ↓{repo.status.behind}
+        </span>
+      )}
+      {changes > 0 && (
+        <span className="shrink-0 rounded bg-accent px-1 text-[10px] font-semibold text-accent-fg" aria-label={`${changes} changed files`}>
+          {changes}
+        </span>
+      )}
+    </button>
   );
 }
 

@@ -33,7 +33,7 @@ const { useApp } = await import("./app");
 const { useEditors } = await import("./editors");
 const { emptyRequest } = await import("../lib/http");
 
-const settings: Settings = { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {} };
+const settings: Settings = { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [] };
 
 const request = (path: string) => ({
   kind: "request" as const,
@@ -293,7 +293,7 @@ describe("tabs", () => {
 describe("M3: environments, tree operations and docs", () => {
   it("sends with the selected environment", async () => {
     await openOne();
-    useApp.setState({ settings: { ...settings, selectedEnvironments: { "/ws": "environments/Dev.json" } } });
+    useApp.setState({ settings: { ...settings, selectedEnvironments: { "/ws": "environments/Dev.json" }, gitHosts: [] } });
     ipcMock.sendRequest.mockResolvedValue({ status: 200 });
     useApp.getState().sendTab(ONE);
     await vi.waitFor(() => expect(ipcMock.sendRequest).toHaveBeenCalled());

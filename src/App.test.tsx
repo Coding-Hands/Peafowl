@@ -44,6 +44,7 @@ const settings: Settings = {
   recentWorkspaces: [{ path: "C:\\work\\orders", name: "Orders API", openedAt: 1 }],
   panelLayouts: {},
   selectedEnvironments: {},
+  gitHosts: [],
 };
 
 beforeEach(() => {

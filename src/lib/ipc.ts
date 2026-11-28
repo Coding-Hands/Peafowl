@@ -2,6 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import type {
   AppError,
+  CommitOutcome,
+  GitCommit,
+  GitOverview,
   Auth,
   TokenStatus,
   ContainerDoc,
@@ -90,6 +93,32 @@ export const ipc = {
   sendRequest: (workspacePath: string, context: RequestContext, request: SendRequest) =>
     invoke<HttpResponse>("send_request", { workspacePath, context, request }),
   cancelRequest: (requestId: string) => invoke<boolean>("cancel_request", { requestId }),
+  git: {
+    overview: (workspacePath: string, allFiles: boolean) => invoke<GitOverview>("git_overview", { workspacePath, allFiles }),
+    init: (workspacePath: string) => invoke<void>("git_init", { workspacePath }),
+    diff: (workspacePath: string, path: string, staged: boolean, untracked: boolean) =>
+      invoke<string>("git_diff", { workspacePath, path, staged, untracked }),
+    stage: (workspacePath: string, paths: string[]) => invoke<void>("git_stage", { workspacePath, paths }),
+    unstage: (workspacePath: string, paths: string[]) => invoke<void>("git_unstage", { workspacePath, paths }),
+    discard: (workspacePath: string, tracked: string[], untracked: string[]) =>
+      invoke<void>("git_discard", { workspacePath, tracked, untracked }),
+    commit: (workspacePath: string, message: string, confirmed: boolean) =>
+      invoke<CommitOutcome>("git_commit", { workspacePath, message, confirmed }),
+    log: (workspacePath: string, allFiles: boolean) => invoke<GitCommit[]>("git_log", { workspacePath, allFiles }),
+    switchBranch: (workspacePath: string, name: string, create: boolean) =>
+      invoke<void>("git_switch", { workspacePath, name, create }),
+    fetch: (workspacePath: string) => invoke<void>("git_fetch", { workspacePath }),
+    pull: (workspacePath: string) => invoke<void>("git_pull", { workspacePath }),
+    push: (workspacePath: string) => invoke<void>("git_push", { workspacePath }),
+    mergeUpstream: (workspacePath: string) => invoke<boolean>("git_merge_upstream", { workspacePath }),
+    abortMerge: (workspacePath: string) => invoke<void>("git_abort_merge", { workspacePath }),
+    cancel: () => invoke<boolean>("git_cancel"),
+    clone: (url: string, parent: string, name: string) => invoke<string>("git_clone", { url, parent, name }),
+    setIdentity: (name: string, email: string) => invoke<void>("git_set_identity", { name, email }),
+    setToken: (host: string, username: string, token: string) =>
+      invoke<Settings>("git_set_token", { host, username, token }),
+    removeToken: (host: string) => invoke<Settings>("git_remove_token", { host }),
+  },
   /** Shows a native save dialog; resolves to the saved path or null if cancelled. */
   saveResponseBody: (responseId: string) =>
     invoke<string | null>("save_response_body", { responseId }),

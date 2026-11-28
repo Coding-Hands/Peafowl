@@ -4,6 +4,7 @@ import { isUnder, remapPath } from "../lib/http";
 import type {
   AppError,
   EnvSummary,
+  GitHost,
   NewItemKind,
   PanelLayout,
   RecentWorkspace,
@@ -17,7 +18,7 @@ import { ancestorPaths, baseName, findNode } from "../lib/utils";
 import { docKey, isDocDirty, useDocs, type DocKind } from "./docs";
 import { dirtyKeys, isDirty, useEditors } from "./editors";
 
-export type TabKind = "request" | DocKind;
+export type TabKind = "request" | DocKind | "git";
 
 export interface Tab {
   /**
@@ -64,6 +65,7 @@ interface AppState {
   paletteOpen: boolean;
   settingsOpen: boolean;
   snippetOpen: boolean;
+  cloneOpen: boolean;
   namePrompt: NamePrompt | null;
   /** Item being moved with the "Move to…" dialog. */
   moving: string | null;
@@ -96,6 +98,9 @@ interface AppState {
   toggleExpanded: (path: string, open?: boolean) => void;
   openRequest: (path: string) => void;
   openDoc: (kind: DocKind, path: string | null) => void;
+  openGit: () => void;
+  /** Re-reads the tree and clean editors after files changed on disk (e.g. a pull). */
+  refreshFromDisk: () => Promise<void>;
   newScratchRequest: () => void;
   closeTab: (key: string) => void;
   resolvePendingClose: (choice: "save" | "discard" | "cancel") => Promise<void>;
@@ -111,6 +116,7 @@ interface AppState {
   setPaletteOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setSnippetOpen: (open: boolean) => void;
+  setCloneOpen: (open: boolean) => void;
   dismissError: () => void;
   showError: (error: AppError) => void;
 }
@@ -246,6 +252,7 @@ export const useApp = create<AppState>((set, get) => {
     paletteOpen: false,
     settingsOpen: false,
     snippetOpen: false,
+    cloneOpen: false,
     namePrompt: null,
 
     loadSettings: () =>
@@ -464,6 +471,34 @@ export const useApp = create<AppState>((set, get) => {
 
     openDoc: (kind, path) => openTab({ key: docKey(kind, path), kind, path }),
 
+    openGit: () => openTab({ key: "git", kind: "git", path: null }),
+
+    refreshFromDisk: async () => {
+      const workspace = get().workspace;
+      if (!workspace) return;
+      await get().reloadWorkspace();
+      // Editors without unsaved changes show what's now on disk; ones with
+      // unsaved changes keep the user's edits.
+      const editors = useEditors.getState().editors;
+      for (const [key, editor] of Object.entries(editors)) {
+        if (editor.filePath && editor.status === "ready" && !isDirty(editor)) {
+          try {
+            const doc = await ipc.readRequest(workspace.path, editor.filePath);
+            useEditors.setState((s) => ({
+              editors: s.editors[key] && !isDirty(s.editors[key]) ? { ...s.editors, [key]: { ...s.editors[key], saved: doc, draft: doc } } : s.editors,
+            }));
+          } catch {
+            // Gone from disk: reloadWorkspace already closed or kept the tab.
+          }
+        }
+      }
+      const docs = useDocs.getState().docs;
+      for (const [key, doc] of Object.entries(docs)) {
+        if (!isDocDirty(doc)) await useDocs.getState().reload(key, workspace.path);
+      }
+      bump();
+    },
+
     newScratchRequest: () => {
       const key = `scratch:${++scratchCounter}`;
       useEditors.getState().openScratch(key);
@@ -559,6 +594,7 @@ export const useApp = create<AppState>((set, get) => {
     setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
     setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
     setSnippetOpen: (snippetOpen) => set({ snippetOpen }),
+    setCloneOpen: (cloneOpen) => set({ cloneOpen }),
     dismissError: () => set({ error: null }),
     showError: (error) => set({ error }),
   };
@@ -569,10 +605,12 @@ export const useApp = create<AppState>((set, get) => {
 const NO_RECENT: RecentWorkspace[] = [];
 const NO_WARNINGS: WorkspaceWarning[] = [];
 const NO_ENVIRONMENTS: EnvSummary[] = [];
+const NO_GIT_HOSTS: GitHost[] = [];
 
 export const selectRecent = (s: AppState) => s.settings?.recentWorkspaces ?? NO_RECENT;
 export const selectWarnings = (s: AppState) => s.workspace?.warnings ?? NO_WARNINGS;
 export const selectEnvironments = (s: AppState) => s.workspace?.environments ?? NO_ENVIRONMENTS;
+export const selectGitHosts = (s: AppState) => s.settings?.gitHosts ?? NO_GIT_HOSTS;
 
 /** Looks up the tree node for a path, or `null` if it has disappeared. */
 export function nodeForPath(workspace: Workspace | null, path: string | null): TreeNode | null {

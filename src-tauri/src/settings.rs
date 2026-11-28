@@ -44,6 +44,16 @@ pub struct Settings {
     /// Selected environment (workspace-relative path) per workspace path.
     /// Local only: which environment you use is not shared through Git.
     pub selected_environments: BTreeMap<String, String>,
+    /// HTTPS Git hosts with an app-stored access token (the token itself is
+    /// in the OS credential store).
+    pub git_hosts: Vec<GitHost>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHost {
+    pub host: String,
+    pub username: String,
 }
 
 /// Fields the frontend may change directly. Recent workspaces are managed by
@@ -134,6 +144,18 @@ impl SettingsStore {
             );
             s.recent_workspaces.truncate(MAX_RECENT);
         })
+    }
+
+    pub fn set_git_host(&self, host: GitHost) -> AppResult<Settings> {
+        self.update(move |s| {
+            s.git_hosts.retain(|h| h.host != host.host);
+            s.git_hosts.push(host);
+            s.git_hosts.sort_by(|a, b| a.host.cmp(&b.host));
+        })
+    }
+
+    pub fn remove_git_host(&self, host: &str) -> AppResult<Settings> {
+        self.update(|s| s.git_hosts.retain(|h| h.host != host))
     }
 
     pub fn remove_recent(&self, path: &str) -> AppResult<Settings> {

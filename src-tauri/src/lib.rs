@@ -4,12 +4,15 @@ mod context;
 mod env;
 mod error;
 mod fsutil;
+mod git;
+mod git_commands;
 mod http;
 mod items;
 mod model;
 mod oauth;
 mod paths;
 mod request_doc;
+mod secret_scan;
 mod secrets;
 mod sending;
 mod settings;
@@ -544,6 +547,12 @@ async fn save_response_body(
     Ok(Some(shown))
 }
 
+/// When Git launches this executable as its askpass helper, answers the
+/// credential prompt and returns the process exit code.
+pub fn askpass_main() -> Option<i32> {
+    git_commands::askpass_main()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -555,6 +564,7 @@ pub fn run() {
             app.manage(HttpEngine::new());
             app.manage::<Secrets>(Arc::new(SecretStore::detect()));
             app.manage(OAuthManager::new());
+            app.manage(git::Git::new());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -588,6 +598,25 @@ pub fn run() {
             oauth_cancel,
             oauth_clear_token,
             add_environment_secret,
+            git_commands::git_overview,
+            git_commands::git_init,
+            git_commands::git_diff,
+            git_commands::git_stage,
+            git_commands::git_unstage,
+            git_commands::git_discard,
+            git_commands::git_commit,
+            git_commands::git_log,
+            git_commands::git_switch,
+            git_commands::git_fetch,
+            git_commands::git_pull,
+            git_commands::git_push,
+            git_commands::git_merge_upstream,
+            git_commands::git_abort_merge,
+            git_commands::git_cancel,
+            git_commands::git_clone,
+            git_commands::git_set_identity,
+            git_commands::git_set_token,
+            git_commands::git_remove_token,
             cancel_request,
             save_response_body,
         ])
