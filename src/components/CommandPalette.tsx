@@ -2,6 +2,7 @@ import { Command } from "cmdk";
 import { useMemo, type ReactNode } from "react";
 import {
   Code2,
+  FileDown,
   FileText,
   FolderOpen,
   FolderPlus,
@@ -141,6 +142,9 @@ export function CommandPalette() {
             <>
               <Item icon={<Plus className="size-4" />} onSelect={run(() => actions.createItem("collection", null))}>
                 New collection…
+              </Item>
+              <Item icon={<FileDown className="size-4" />} onSelect={run(() => actions.setImportOpen(true))}>
+                Import OpenAPI / Swagger…
               </Item>
               <Item icon={<Settings2 className="size-4" />} onSelect={run(() => actions.openDoc("workspace", null))}>
                 Workspace settings and variables

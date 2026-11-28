@@ -14,7 +14,7 @@ import {
   variablesIn,
 } from "../lib/http";
 import { pickFile } from "../lib/ipc";
-import type { Body, BodyType, RequestDoc, RequestSettings } from "../lib/types";
+import type { Body, BodyType, RequestDoc, RequestExample, RequestSettings } from "../lib/types";
 import { cn, methodClass, shortcutLabel } from "../lib/utils";
 import { selectedEnvironment, useApp } from "../store/app";
 import { isDirty, useEditors, type Editor } from "../store/editors";
@@ -112,7 +112,9 @@ export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Edit
             <AutoHeaders doc={draft} />
           </div>
         )}
-        {section === "body" && <BodyEditor body={draft.body} onChange={(body) => set((d) => ({ ...d, body }))} />}
+        {section === "body" && (
+          <BodyEditor body={draft.body} examples={draft.examples} onChange={(body) => set((d) => ({ ...d, body }))} />
+        )}
         {section === "auth" && (
           <div className="p-3">
             <AuthEditor auth={draft.auth} onChange={(auth) => set((d) => ({ ...d, auth }))} owner="request" request={{ tabKey, editor }} />
@@ -399,10 +401,19 @@ function AutoHeaders({ doc }: { doc: RequestDoc }) {
   );
 }
 
-function BodyEditor({ body, onChange }: { body: Body; onChange: (body: Body) => void }) {
+function BodyEditor({
+  body,
+  examples,
+  onChange,
+}: {
+  body: Body;
+  examples: RequestExample[];
+  onChange: (body: Body) => void;
+}) {
   const types = Object.keys(BODY_LABELS) as BodyType[];
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {examples.length > 0 && <ExamplePicker examples={examples} onLoad={onChange} />}
       <div role="radiogroup" aria-label="Body type" className="flex shrink-0 flex-wrap gap-1 px-3 pt-2.5 pb-2">
         {types.map((type) => (
           <button
@@ -462,6 +473,37 @@ function BodyEditor({ body, onChange }: { body: Body; onChange: (body: Body) => 
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Loads one of the request's named examples (e.g. from OpenAPI) as the body. */
+function ExamplePicker({ examples, onLoad }: { examples: RequestExample[]; onLoad: (body: Body) => void }) {
+  const [selected, setSelected] = useState(0);
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2 text-xs">
+      <label className="flex items-center gap-1.5">
+        <span className="text-muted">Example</span>
+        <select
+          value={selected}
+          onChange={(e) => setSelected(Number(e.target.value))}
+          aria-label="Body example"
+          className="h-7 max-w-72 rounded-md border border-line bg-surface px-1.5"
+        >
+          {examples.map((ex, i) => (
+            <option key={i} value={i}>
+              {ex.summary ? `${ex.name}: ${ex.summary}` : ex.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        type="button"
+        onClick={() => onLoad(examples[selected].body)}
+        className="rounded border border-line px-2 py-0.5 hover:bg-hover"
+      >
+        Use as body
+      </button>
     </div>
   );
 }

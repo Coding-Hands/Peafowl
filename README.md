@@ -4,7 +4,7 @@ An open-source, local-first desktop API client. Collections are plain files
 designed to live in Git, so teams collaborate with the Git hosting they
 already use. No account, server or subscription is required.
 
-> **Status:** early development, milestone M5 (Git integration). The product and technical plan is in
+> **Status:** early development, milestone M6 (OpenAPI import). The product and technical plan is in
 > [api_client_product_technical_plan.md](api_client_product_technical_plan.md).
 > "CHAPI Client" is a working name.
 
@@ -114,6 +114,25 @@ already use. No account, server or subscription is required.
 - New workspaces get a `.gitattributes` rule keeping JSON files LF, so diffs
   stay clean across Windows, macOS and Linux.
 
+**OpenAPI import (M6)**
+
+- Import OpenAPI 3.0 and 3.1 (YAML or JSON) from a file or URL; Swagger 2.0
+  is converted. 3.2 imports with a warning.
+- Preview first: title, version, operation count, servers, validation
+  problems, and a list of anything that won't be imported.
+- Creates a collection with a folder per tag and a request per operation:
+  path parameters become request variables, required query parameters go in
+  the URL (optional ones are listed in the request's Docs), header
+  parameters become headers, and bodies come from the spec's examples or are
+  generated from the schema. Named examples can be loaded from the Body tab.
+- Security schemes map to Basic, Bearer, API key and OAuth 2.0 auth, on the
+  collection or per operation, using `{{variables}}` for credentials.
+- Servers set `{{baseUrl}}` and can become environments.
+- External `$ref`s: files only from the spec's own folder; other web hosts
+  only after you confirm. Parsing runs in a background worker.
+- Records the spec's version and SHA-256 on the collection (for the coming
+  spec diff) and can save a self-contained copy in `openapi/`.
+
 **Not yet:** resolving merge conflicts inside the app (planned for the
 release candidate; use your editor for now), managing remotes, SSH key
 passphrase prompts (use ssh-agent), OAuth device-code and password grants,
@@ -200,6 +219,8 @@ Build a debug binary without installers: `pnpm tauri build --debug --no-bundle`.
 | `src-tauri/src/git.rs` | Git CLI runner, status parsing and operations |
 | `src-tauri/src/git_commands.rs` | Git commands for the UI, askpass helper |
 | `src-tauri/src/secret_scan.rs` | Pre-commit secret scan |
+| `src-tauri/src/openapi.rs` | Spec file and URL access for import, writing the imported collection |
+| `src/openapi/` | OpenAPI loading, conversion and sample generation (runs in a Web Worker) |
 | `src-tauri/src/context.rs` | Variable scopes and inherited headers for a request |
 | `src-tauri/src/env.rs` | Environments, local overrides and secret handling |
 | `src-tauri/src/secrets.rs` | OS credential store with session-only fallback |

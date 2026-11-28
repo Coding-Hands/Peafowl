@@ -66,6 +66,7 @@ interface AppState {
   settingsOpen: boolean;
   snippetOpen: boolean;
   cloneOpen: boolean;
+  importOpen: boolean;
   namePrompt: NamePrompt | null;
   /** Item being moved with the "Move to…" dialog. */
   moving: string | null;
@@ -117,6 +118,9 @@ interface AppState {
   setSettingsOpen: (open: boolean) => void;
   setSnippetOpen: (open: boolean) => void;
   setCloneOpen: (open: boolean) => void;
+  setImportOpen: (open: boolean) => void;
+  /** Shows a newly imported collection: refreshes the tree and expands it. */
+  showImported: (workspace: Workspace, collectionPath: string) => void;
   dismissError: () => void;
   showError: (error: AppError) => void;
 }
@@ -253,6 +257,7 @@ export const useApp = create<AppState>((set, get) => {
     settingsOpen: false,
     snippetOpen: false,
     cloneOpen: false,
+    importOpen: false,
     namePrompt: null,
 
     loadSettings: () =>
@@ -595,6 +600,11 @@ export const useApp = create<AppState>((set, get) => {
     setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
     setSnippetOpen: (snippetOpen) => set({ snippetOpen }),
     setCloneOpen: (cloneOpen) => set({ cloneOpen }),
+    setImportOpen: (importOpen) => set({ importOpen }),
+    showImported: (workspace, collectionPath) => {
+      set((s) => ({ workspace, expanded: { ...s.expanded, [collectionPath]: true } }));
+      bump();
+    },
     dismissError: () => set({ error: null }),
     showError: (error) => set({ error }),
   };

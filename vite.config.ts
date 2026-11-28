@@ -12,6 +12,8 @@ export default defineConfig(() => ({
   // The bundle is loaded from local disk by the desktop app, so download size
   // matters far less than on the web; CodeMirror alone exceeds Vite's 500 kB default.
   build: { chunkSizeWarningLimit: 2000 },
+  // The OpenAPI worker imports modules, so it must be built as an ES module.
+  worker: { format: "es" as const },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

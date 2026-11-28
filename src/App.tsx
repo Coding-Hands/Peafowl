@@ -4,6 +4,7 @@ import { useApp } from "./store/app";
 import { useCloseGuard, useGlobalShortcuts, useThemeClass } from "./hooks";
 import { CloneDialog } from "./components/CloneDialog";
 import { CloseTabDialog } from "./components/CloseTabDialog";
+import { ImportDialog } from "./components/ImportDialog";
 import { MoveDialog } from "./components/MoveDialog";
 import { NamePromptDialog } from "./components/NamePromptDialog";
 import { Sidebar } from "./components/Sidebar";
@@ -47,6 +48,7 @@ export default function App() {
       <NamePromptDialog />
       <MoveDialog />
       <CloneDialogHost />
+      <ImportDialog />
     </div>
   );
 }

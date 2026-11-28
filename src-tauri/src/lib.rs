@@ -10,6 +10,7 @@ mod http;
 mod items;
 mod model;
 mod oauth;
+mod openapi;
 mod paths;
 mod request_doc;
 mod secret_scan;
@@ -547,6 +548,62 @@ async fn save_response_body(
     Ok(Some(shown))
 }
 
+// --- OpenAPI import ----------------------------------------------------------------
+
+/// Shows a native file dialog and opens the chosen spec. The path is never
+/// supplied by the webview. Returns None if the user cancelled.
+#[tauri::command]
+async fn openapi_open_file(
+    app: AppHandle,
+    sessions: State<'_, openapi::SpecSessions>,
+) -> AppResult<Option<openapi::OpenedSpec>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Import an OpenAPI specification")
+        .add_filter("OpenAPI (YAML or JSON)", &["yaml", "yml", "json"])
+        .pick_file(move |path| {
+            let _ = tx.send(path);
+        });
+    let Some(path) = rx.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let path = path
+        .into_path()
+        .map_err(|e| AppError::InvalidInput(format!("Unsupported location: {e}")))?;
+    sessions.open(&path).map(Some)
+}
+
+/// Reads a file referenced by an opened spec (inside the spec's folder only).
+#[tauri::command]
+fn openapi_read_ref(
+    sessions: State<'_, openapi::SpecSessions>,
+    token: String,
+    path: String,
+) -> AppResult<String> {
+    sessions.read_ref(&token, &path)
+}
+
+/// Fetches a spec or a remote `$ref`. The UI asks the user before calling this.
+#[tauri::command]
+async fn openapi_fetch(url: String) -> AppResult<String> {
+    openapi::fetch(&url).await
+}
+
+#[tauri::command]
+async fn openapi_import(
+    secrets: State<'_, Secrets>,
+    workspace_path: String,
+    plan: openapi::ImportPlan,
+) -> AppResult<serde_json::Value> {
+    let secrets = secrets.inner().clone();
+    in_workspace(workspace_path, move |w| {
+        let result = openapi::import(w, &plan, &secrets)?;
+        Ok(serde_json::json!({ "result": result, "workspace": workspace::load(w)? }))
+    })
+    .await
+}
+
 /// When Git launches this executable as its askpass helper, answers the
 /// credential prompt and returns the process exit code.
 pub fn askpass_main() -> Option<i32> {
@@ -565,6 +622,7 @@ pub fn run() {
             app.manage::<Secrets>(Arc::new(SecretStore::detect()));
             app.manage(OAuthManager::new());
             app.manage(git::Git::new());
+            app.manage(openapi::SpecSessions::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -598,6 +656,10 @@ pub fn run() {
             oauth_cancel,
             oauth_clear_token,
             add_environment_secret,
+            openapi_open_file,
+            openapi_read_ref,
+            openapi_fetch,
+            openapi_import,
             git_commands::git_overview,
             git_commands::git_init,
             git_commands::git_diff,

@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  FileDown,
   Folder,
   Layers,
   MoreHorizontal,
@@ -160,6 +161,9 @@ function CollectionTree({ openMenu }: { openMenu: (m: MenuState) => void }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <SectionHeader title="Collections">
+        <IconButton label="Import OpenAPI" onClick={() => useApp.getState().setImportOpen(true)}>
+          <FileDown className="size-3.5" />
+        </IconButton>
         <IconButton label="Workspace settings" onClick={() => openDoc("workspace", null)}>
           <Settings2 className="size-3.5" />
         </IconButton>

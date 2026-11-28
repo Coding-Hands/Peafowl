@@ -127,6 +127,11 @@ fn siblings(dir: &Path, in_collections_root: bool) -> AppResult<Vec<Sibling>> {
     Ok(out)
 }
 
+/// The `order` for a new item placed last in `dir`.
+pub fn next_order_in(dir: &Path, in_collections_root: bool) -> AppResult<i64> {
+    next_order(dir, in_collections_root)
+}
+
 fn next_order(dir: &Path, in_collections_root: bool) -> AppResult<i64> {
     let max = siblings(dir, in_collections_root)?
         .iter()

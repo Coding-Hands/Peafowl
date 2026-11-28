@@ -322,9 +322,33 @@ export interface RequestDoc {
   url: string;
   headers: KeyValue[];
   body: Body;
+  /** Named example bodies (e.g. imported from OpenAPI). */
+  examples: RequestExample[];
   auth: Auth;
   variables: Variable[];
   settings: RequestSettings;
+}
+
+export interface RequestExample {
+  name: string;
+  summary: string;
+  body: Body;
+}
+
+// --- OpenAPI import (src-tauri/src/openapi.rs) ---------------------------------------
+
+export interface OpenedSpec {
+  token: string;
+  fileName: string;
+  path: string;
+  text: string;
+}
+
+export interface ImportResult {
+  collectionPath: string;
+  environmentPaths: string[];
+  specPath: string | null;
+  requests: number;
 }
 
 // --- HTTP (src-tauri/src/http.rs) --------------------------------------------

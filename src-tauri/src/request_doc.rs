@@ -32,6 +32,7 @@ pub const REQUEST_KEYS: &[&str] = &[
     "headers",
     "authentication",
     "body",
+    "examples",
     "variables",
     "settings",
 ];
@@ -123,6 +124,8 @@ pub struct RequestDoc {
     pub url: String,
     pub headers: Vec<KeyValue>,
     pub body: Body,
+    /// Named example bodies (e.g. from an OpenAPI spec), selectable in the editor.
+    pub examples: Vec<RequestExample>,
     pub auth: crate::auth::Auth,
     pub variables: Vec<Variable>,
     pub settings: RequestSettings,
@@ -186,8 +189,52 @@ fn body_from_disk(value: Option<&Value>) -> AppResult<Body> {
     })
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestExample {
+    pub name: String,
+    #[serde(default)]
+    pub summary: String,
+    pub body: Body,
+}
+
+/// Examples on disk: `[{ "name", "summary"?, "body": <body as on disk> }]`.
+pub fn examples_to_disk(examples: &[RequestExample]) -> AppResult<Value> {
+    let mut out = vec![];
+    for ex in examples {
+        let mut m = Map::new();
+        m.insert("name".into(), Value::String(ex.name.clone()));
+        if !ex.summary.is_empty() {
+            m.insert("summary".into(), Value::String(ex.summary.clone()));
+        }
+        m.insert(
+            "body".into(),
+            body_to_disk(&ex.body)?.unwrap_or(Value::Null),
+        );
+        out.push(Value::Object(m));
+    }
+    Ok(Value::Array(out))
+}
+
+fn examples_from_disk(value: Option<&Value>) -> AppResult<Vec<RequestExample>> {
+    let Some(Value::Array(items)) = value else {
+        return Ok(vec![]);
+    };
+    items
+        .iter()
+        .filter_map(Value::as_object)
+        .map(|m| {
+            Ok(RequestExample {
+                name: str_field(m, "name").unwrap_or_else(|| "Example".into()),
+                summary: str_field(m, "summary").unwrap_or_default(),
+                body: body_from_disk(m.get("body").filter(|b| !b.is_null()))?,
+            })
+        })
+        .collect()
+}
+
 /// Converts the editor body to its on-disk value, or `None` to omit `body`.
-fn body_to_disk(body: &Body) -> AppResult<Option<Value>> {
+pub fn body_to_disk(body: &Body) -> AppResult<Option<Value>> {
     let make = |kind: &str, key: &str, content: Value| {
         let mut m = Map::new();
         m.insert("type".into(), Value::String(kind.into()));
@@ -297,6 +344,7 @@ pub fn read(workspace: &Path, rel: &str) -> AppResult<RequestDoc> {
         url: str_field(&map, "url").unwrap_or_default(),
         headers,
         body: body_from_disk(map.get("body"))?,
+        examples: examples_from_disk(map.get("examples"))?,
         auth: crate::auth::from_disk(map.get("authentication"))?,
         variables: list_field(&map, "variables")?,
         settings,
@@ -358,6 +406,12 @@ pub fn save(workspace: &Path, rel: &str, doc: &RequestDoc) -> AppResult<RequestD
         owned.insert("settings".into(), to_json(&doc.settings)?);
     }
 
+    set_or_remove(
+        &mut owned,
+        &mut remove,
+        "examples",
+        examples_to_disk(&doc.examples)?,
+    );
     match crate::auth::to_disk(&doc.auth)? {
         Some(v) => {
             owned.insert("authentication".into(), v);

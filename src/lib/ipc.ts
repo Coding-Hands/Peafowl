@@ -3,6 +3,8 @@ import { ask, open } from "@tauri-apps/plugin-dialog";
 import type {
   AppError,
   CommitOutcome,
+  ImportResult,
+  OpenedSpec,
   GitCommit,
   GitOverview,
   Auth,
@@ -93,6 +95,14 @@ export const ipc = {
   sendRequest: (workspacePath: string, context: RequestContext, request: SendRequest) =>
     invoke<HttpResponse>("send_request", { workspacePath, context, request }),
   cancelRequest: (requestId: string) => invoke<boolean>("cancel_request", { requestId }),
+  openapi: {
+    /** Shows a native file dialog in Rust; null if cancelled. */
+    openFile: () => invoke<OpenedSpec | null>("openapi_open_file"),
+    readRef: (token: string, path: string) => invoke<string>("openapi_read_ref", { token, path }),
+    fetch: (url: string) => invoke<string>("openapi_fetch", { url }),
+    import: (workspacePath: string, plan: unknown) =>
+      invoke<{ result: ImportResult; workspace: Workspace }>("openapi_import", { workspacePath, plan }),
+  },
   git: {
     overview: (workspacePath: string, allFiles: boolean) => invoke<GitOverview>("git_overview", { workspacePath, allFiles }),
     init: (workspacePath: string) => invoke<void>("git_init", { workspacePath }),

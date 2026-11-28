@@ -12,6 +12,7 @@ export function emptyRequest(): RequestDoc {
     url: "",
     headers: [],
     body: { type: "none" },
+    examples: [],
     auth: { type: "inherit" },
     variables: [],
     settings: {},
