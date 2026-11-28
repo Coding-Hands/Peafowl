@@ -57,3 +57,9 @@ First release candidate, built milestone by milestone (plan §11).
 - Signed in-app updates from GitHub Releases, offered at startup and only
   installed when you choose; update checks can be turned off.
 - Local crash reports.
+
+### Window
+
+- The app draws its own title bar (workspace, search, Git, environment,
+  settings and window controls) in place of the native frame. macOS keeps
+  its traffic-light buttons over the bar.

@@ -1,10 +1,16 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { FolderOpen, GitBranch, RefreshCw, Search, Settings, SlidersHorizontal } from "lucide-react";
 import { useGit } from "../store/git";
 import { selectedEnvironment, selectEnvironments, useApp } from "../store/app";
-import { cn, shortcutLabel } from "../lib/utils";
+import { cn, isMac, shortcutLabel } from "../lib/utils";
 import { IconButton, Kbd } from "./ui";
 
+/**
+ * The window's title bar. The native frame is turned off (tauri.conf.json),
+ * so this bar is the drag area and, on Windows and Linux, draws the window
+ * controls. On macOS the system traffic lights sit over its left edge.
+ */
 export function TopBar() {
   const workspace = useApp((s) => s.workspace);
   const busy = useApp((s) => s.busy);
@@ -12,40 +18,148 @@ export function TopBar() {
   const setSettingsOpen = useApp((s) => s.setSettingsOpen);
   const reloadWorkspace = useApp((s) => s.reloadWorkspace);
   const openWorkspaceWithPicker = useApp((s) => s.openWorkspaceWithPicker);
+  const mac = isMac();
+  const native = inTauri();
 
+  // Only elements carrying the attribute start a drag (not their children),
+  // so every empty container is marked. The two sides share the leftover
+  // width equally, which keeps the search box centred while it fits; the
+  // right side never shrinks below its buttons.
   return (
-    <header className="flex h-10 shrink-0 items-center gap-2 border-b border-line bg-surface px-2">
-      <button
-        type="button"
-        onClick={openWorkspaceWithPicker}
-        title={workspace?.path ?? "Open a workspace"}
-        className="flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 hover:bg-hover"
-      >
-        <FolderOpen className="size-4 shrink-0 text-muted" />
-        <span className="truncate font-medium">{workspace?.name ?? "No workspace"}</span>
-      </button>
+    <header
+      data-tauri-drag-region
+      className="flex h-11 shrink-0 select-none items-center gap-3 border-b border-line bg-surface"
+    >
+      <div data-tauri-drag-region className={cn("flex h-full min-w-0 flex-1 basis-0 items-center gap-1", mac && native ? "pl-20" : "pl-3")}>
+        {!(mac && native) && <AppMark />}
+        <button
+          type="button"
+          onClick={openWorkspaceWithPicker}
+          title={workspace?.path ?? "Open a workspace"}
+          className="flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 hover:bg-hover"
+        >
+          <FolderOpen className="size-4 shrink-0 text-muted" />
+          <span className="truncate font-medium">{workspace?.name ?? "No workspace"}</span>
+        </button>
+      </div>
 
       <button
         type="button"
         onClick={() => setPaletteOpen(true)}
-        className="mx-auto flex h-7 w-full max-w-md items-center gap-2 rounded-md border border-line bg-app px-2.5 text-muted hover:bg-hover"
+        className="flex h-8 min-w-40 flex-[0_1_30rem] items-center gap-2 rounded-lg border border-line bg-app px-3 text-muted transition-colors hover:border-muted/40 hover:bg-hover"
       >
-        <Search className="size-3.5" />
-        <span className="flex-1 text-left">Search requests and commands</span>
+        <Search className="size-3.5 shrink-0" />
+        <span className="flex-1 truncate text-left">Search requests and commands</span>
         <Kbd>{shortcutLabel("Mod+K")}</Kbd>
       </button>
 
-      {workspace && <GitButton />}
-      {workspace && <EnvironmentSelect />}
-      {workspace && (
-        <IconButton label={`Reload workspace (${shortcutLabel("Mod+R")})`} onClick={reloadWorkspace} disabled={busy}>
-          <RefreshCw className={busy ? "size-4 animate-spin" : "size-4"} />
+      <div data-tauri-drag-region className="flex h-full min-w-max flex-1 basis-0 items-center justify-end gap-1">
+        {workspace && <GitButton />}
+        {workspace && <EnvironmentSelect />}
+        {workspace && (
+          <IconButton label={`Reload workspace (${shortcutLabel("Mod+R")})`} onClick={reloadWorkspace} disabled={busy} className="size-8">
+            <RefreshCw className={busy ? "size-4 animate-spin" : "size-4"} />
+          </IconButton>
+        )}
+        <IconButton
+          label={`Settings (${shortcutLabel("Mod+,")})`}
+          onClick={() => setSettingsOpen(true)}
+          className={cn("size-8", (mac || !native) && "mr-2")}
+        >
+          <Settings className="size-4" />
         </IconButton>
-      )}
-      <IconButton label={`Settings (${shortcutLabel("Mod+,")})`} onClick={() => setSettingsOpen(true)}>
-        <Settings className="size-4" />
-      </IconButton>
+        {native && !mac && <WindowControls />}
+      </div>
     </header>
+  );
+}
+
+function inTauri(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+/** The product mark: a request arrow inside braces. */
+function AppMark() {
+  return (
+    <svg data-tauri-drag-region viewBox="0 0 24 24" className="mr-1 size-5 shrink-0" aria-hidden>
+      <rect width="24" height="24" rx="6" fill="var(--accent)" />
+      <path
+        d="M8.5 6.5c-1.4 0-2 .7-2 2v1.6c0 .9-.4 1.4-1.3 1.9.9.5 1.3 1 1.3 1.9v1.6c0 1.3.6 2 2 2M15.5 6.5c1.4 0 2 .7 2 2v1.6c0 .9.4 1.4 1.3 1.9-.9.5-1.3 1-1.3 1.9v1.6c0 1.3-.6 2-2 2"
+        fill="none"
+        stroke="var(--accent-fg)"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+      <path d="M10 12h4.2m-1.6-1.8 1.8 1.8-1.8 1.8" fill="none" stroke="var(--accent-fg)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** Minimize, maximize/restore and close, drawn like the Windows caption buttons. */
+function WindowControls() {
+  const [maximized, setMaximized] = useState(false);
+
+  useEffect(() => {
+    const win = getCurrentWindow();
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    const sync = () => {
+      void win.isMaximized().then((value) => {
+        if (!disposed) setMaximized(value);
+      });
+    };
+    sync();
+    void win.onResized(sync).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  const base = "inline-flex h-full w-[46px] items-center justify-center text-fg/80 transition-colors";
+  return (
+    <div className="ml-1 flex h-full items-stretch">
+      <button type="button" aria-label="Minimize" title="Minimize" tabIndex={-1} className={cn(base, "hover:bg-hover")} onClick={() => void getCurrentWindow().minimize()}>
+        <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden>
+          <path d="M0 5.5h10" stroke="currentColor" strokeWidth="1" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        aria-label={maximized ? "Restore" : "Maximize"}
+        title={maximized ? "Restore" : "Maximize"}
+        tabIndex={-1}
+        className={cn(base, "hover:bg-hover")}
+        onClick={() => void getCurrentWindow().toggleMaximize()}
+      >
+        {maximized ? (
+          <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden fill="none" stroke="currentColor" strokeWidth="1">
+            <rect x="0.5" y="2.5" width="7" height="7" rx="1" />
+            <path d="M2.5 2.5V1.5a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1" />
+          </svg>
+        ) : (
+          <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden fill="none" stroke="currentColor" strokeWidth="1">
+            <rect x="0.5" y="0.5" width="9" height="9" rx="1" />
+          </svg>
+        )}
+      </button>
+      <button
+        type="button"
+        aria-label="Close"
+        title="Close"
+        tabIndex={-1}
+        className={cn(base, "hover:bg-[#c42b1c] hover:text-white")}
+        // Goes through the unsaved-changes check (useCloseGuard).
+        onClick={() => void getCurrentWindow().close()}
+      >
+        <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden>
+          <path d="M0.5 0.5l9 9M9.5 0.5l-9 9" stroke="currentColor" strokeWidth="1" />
+        </svg>
+      </button>
+    </div>
   );
 }
 
@@ -84,7 +198,7 @@ function GitButton() {
       type="button"
       onClick={openGit}
       title="Source control"
-      className="flex h-7 max-w-56 items-center gap-1.5 rounded-md px-2 text-muted hover:bg-hover hover:text-fg"
+      className="flex h-8 max-w-56 items-center gap-1.5 rounded-md px-2 text-muted hover:bg-hover hover:text-fg"
     >
       <GitBranch className="size-3.5 shrink-0" />
       <span className="truncate">{label}</span>
@@ -120,7 +234,7 @@ function EnvironmentSelect() {
           else void selectEnvironment(e.target.value || null);
         }}
         className={cn(
-          "h-7 max-w-44 rounded-md border border-line bg-app px-1.5 text-[13px] outline-none focus:border-accent",
+          "h-8 max-w-44 rounded-md border border-line bg-app px-1.5 text-[13px] outline-none focus:border-accent",
           selected ? "text-fg" : "text-muted",
         )}
       >

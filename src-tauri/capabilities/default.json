@@ -1,11 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window. Filesystem and network access go through the app's own Rust commands; the frontend gets only native dialogs and the ability to finish closing its window after the unsaved-changes check.",
+  "description": "Main window. Filesystem and network access go through the app's own Rust commands; the frontend gets only native dialogs and its own title bar: dragging, minimize, maximize and close (which still runs the unsaved-changes check before finishing with destroy).",
   "windows": ["main"],
   "permissions": [
     "core:default",
     "core:window:allow-destroy",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
     "dialog:allow-open",
     "dialog:allow-ask"
   ]
