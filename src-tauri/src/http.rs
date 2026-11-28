@@ -55,6 +55,12 @@ pub struct SendRequest {
     /// The request's own auth (`inherit` uses its folder or collection).
     #[serde(default)]
     pub auth: crate::auth::Auth,
+    /// Pre-request and post-response scripts.
+    #[serde(default)]
+    pub scripts: crate::request_doc::Scripts,
+    /// The request's name, for scripts (`req.name`, `pm.info.requestName`).
+    #[serde(default)]
+    pub name: String,
     /// Headers from auth, already resolved: added verbatim unless the request
     /// sets the same header itself.
     #[serde(skip)]
@@ -660,6 +666,8 @@ mod tests {
             settings: RequestSettings::default(),
             variables: vec![],
             auth: crate::auth::Auth::Inherit,
+            scripts: Default::default(),
+            name: String::new(),
             extra_headers: vec![],
             extra_query: vec![],
         }

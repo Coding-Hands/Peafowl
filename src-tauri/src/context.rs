@@ -3,7 +3,8 @@
 //!
 //! Variable precedence, lowest to highest:
 //!   workspace < collection < environment < folders (outer to inner) < request
-//! (Runtime variables, set by scripts, arrive with M7 and will sit on top.)
+//! The runner's data row and runtime variables set by scripts are layered on
+//! top by `exec.rs`.
 //!
 //! Inherited headers: the collection's, then each folder's, with a deeper
 //! level replacing a header of the same name. A request's own enabled header

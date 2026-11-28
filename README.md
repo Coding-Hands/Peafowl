@@ -4,7 +4,7 @@ An open-source, local-first desktop API client. Collections are plain files
 designed to live in Git, so teams collaborate with the Git hosting they
 already use. No account, server or subscription is required.
 
-> **Status:** early development, milestone M6 (OpenAPI import). The product and technical plan is in
+> **Status:** early development, milestone M7 (scripting and collection runner). The product and technical plan is in
 > [api_client_product_technical_plan.md](api_client_product_technical_plan.md).
 > "CHAPI Client" is a working name.
 
@@ -57,7 +57,8 @@ already use. No account, server or subscription is required.
   variables. Workspace settings hold workspace-wide variables. Requests have
   their own variables and a description.
 - `{{variables}}` resolve in Rust with this precedence, lowest to highest:
-  workspace → collection → environment → folders (outer to inner) → request.
+  workspace → collection → environment → folders (outer to inner) → request
+  → runner data row → runtime variables set by scripts.
 - Environments in `environments/*.json`, switched from the top bar (your
   choice is remembered on this computer only). Variables can have:
   - a shared value, committed to Git;
@@ -133,10 +134,34 @@ already use. No account, server or subscription is required.
 - Records the spec's version and SHA-256 on the collection (for the coming
   spec diff) and can save a self-contained copy in `openapi/`.
 
+**Scripts, tests and the collection runner (M7)**
+
+- Pre-request and post-response scripts in JavaScript, edited in the
+  request's Scripts tab and saved in the request file (one line per array
+  element, so diffs stay readable). See the
+  [scripting API reference](docs/scripting.md) (API version 1).
+- `req`, `res`, `vars`, `test()` and a chai-style `expect()`, plus a
+  best-effort `pm.*` shim for common Postman scripts. Unsupported Postman
+  calls fail with a clear error.
+- Pre-request scripts can change the method, URL, headers and text bodies,
+  and set variables; if one throws, the request isn't sent. Post-response
+  scripts run tests and set variables for later requests. Results appear in
+  the response's Tests and Console tabs.
+- Runtime variables set by scripts stay in memory for the session (per
+  workspace), override every other level, and are never saved.
+- Sandboxed: QuickJS with no file, process or network access, a 5 s time
+  limit and a 64 MB memory limit per script.
+- Scripts only run in workspaces you trust on this computer. Workspaces you
+  create are trusted; cloned or opened ones show a banner until you review
+  and trust them.
+- Collection and folder runner: every request in tree order, a number of
+  iterations or one per row of a CSV or JSON data file, optional delay,
+  stop on first failure, live results, and JSON or JUnit XML reports.
+
 **Not yet:** resolving merge conflicts inside the app (planned for the
 release candidate; use your editor for now), managing remotes, SSH key
 passphrase prompts (use ssh-agent), OAuth device-code and password grants,
-runtime variables set by scripts (M7), request history and a persistent
+collection- and folder-level scripts, request history and a persistent
 cookie jar, HTML preview, client certificates and manual proxy settings.
 
 ### Keyboard shortcuts
@@ -221,6 +246,10 @@ Build a debug binary without installers: `pnpm tauri build --debug --no-bundle`.
 | `src-tauri/src/secret_scan.rs` | Pre-commit secret scan |
 | `src-tauri/src/openapi.rs` | Spec file and URL access for import, writing the imported collection |
 | `src/openapi/` | OpenAPI loading, conversion and sample generation (runs in a Web Worker) |
+| `src-tauri/src/scripting/` | Script sandbox (QuickJS) and the script API prelude |
+| `src-tauri/src/exec.rs` | Runs a request end to end: variables, scripts, auth, HTTP; runtime variables |
+| `src-tauri/src/runner.rs` | Collection runner, data files |
+| `src/lib/reports.ts` | JSON and JUnit XML run reports |
 | `src-tauri/src/context.rs` | Variable scopes and inherited headers for a request |
 | `src-tauri/src/env.rs` | Environments, local overrides and secret handling |
 | `src-tauri/src/secrets.rs` | OS credential store with session-only fallback |
@@ -236,7 +265,10 @@ Build a debug binary without installers: `pnpm tauri build --debug --no-bundle`.
 - The frontend has no direct filesystem or network access. File reads and
   writes and HTTP requests go through the Rust commands. Request files can
   only be read or written inside the workspace's `collections/` folder, and
-  response bodies are saved only to a location picked in the native dialog.
+  response bodies and reports are saved only to a location picked in the
+  native dialog.
+- Scripts run in Rust-hosted QuickJS sandboxes with no host APIs added, and
+  only in workspaces the user has trusted on this computer.
 - Plugin permissions granted to the UI: the native open dialog, the native
   confirmation dialog, and destroying its own window (needed to finish
   closing after the unsaved-changes check).

@@ -8,18 +8,22 @@ import {
   FolderPlus,
   GitBranch,
   Monitor,
+  Eraser,
   Moon,
+  Play,
   Plus,
   RefreshCw,
   Save,
   Send,
   Settings,
   Settings2,
+  ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Sun,
   X,
 } from "lucide-react";
-import { selectEnvironments, selectRecent, selectedEnvironment, useApp } from "../store/app";
+import { selectEnvironments, selectRecent, selectTrusted, selectedEnvironment, useApp } from "../store/app";
 import type { TreeNode } from "../lib/types";
 import { methodClass, methodLabel, shortcutLabel } from "../lib/utils";
 
@@ -39,6 +43,7 @@ export function CommandPalette() {
   const activeKind = useApp((s) => s.tabs.find((t) => t.key === s.activeTab)?.kind ?? null);
   const environments = useApp(selectEnvironments);
   const currentEnv = useApp((s) => selectedEnvironment(s)?.path ?? null);
+  const trusted = useApp(selectTrusted);
   const actions = useApp.getState();
 
   const requests = useMemo(
@@ -134,6 +139,33 @@ export function CommandPalette() {
             <Item icon={<Plus className="size-4" />} onSelect={run(actions.createEnvironment)}>
               New environment…
             </Item>
+          </Command.Group>
+        )}
+
+        {workspace && (
+          <Command.Group heading="Scripts and runner" className={groupClass}>
+            {workspace.collections.map((c) => (
+              <Item
+                key={c.path}
+                value={`run collection ${c.name}`}
+                icon={<Play className="size-4" />}
+                onSelect={run(() => actions.openRunner(c.path))}
+              >
+                Run collection: {c.name}
+              </Item>
+            ))}
+            <Item icon={<Eraser className="size-4" />} onSelect={run(actions.clearRuntimeVariables)}>
+              Clear runtime variables
+            </Item>
+            {trusted ? (
+              <Item icon={<ShieldAlert className="size-4" />} onSelect={run(() => actions.setTrust(false))}>
+                Stop trusting this workspace's scripts
+              </Item>
+            ) : (
+              <Item icon={<ShieldCheck className="size-4" />} onSelect={run(() => actions.setTrust(true))}>
+                Trust this workspace's scripts…
+              </Item>
+            )}
           </Command.Group>
         )}
 

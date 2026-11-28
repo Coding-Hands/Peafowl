@@ -34,6 +34,7 @@ pub const REQUEST_KEYS: &[&str] = &[
     "body",
     "examples",
     "variables",
+    "scripts",
     "settings",
 ];
 
@@ -128,7 +129,69 @@ pub struct RequestDoc {
     pub examples: Vec<RequestExample>,
     pub auth: crate::auth::Auth,
     pub variables: Vec<Variable>,
+    #[serde(default)]
+    pub scripts: Scripts,
     pub settings: RequestSettings,
+}
+
+/// Pre-request and post-response scripts (plan §6.5).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Scripts {
+    #[serde(default)]
+    pub pre_request: String,
+    #[serde(default)]
+    pub post_response: String,
+}
+
+impl Scripts {
+    pub fn is_empty(&self) -> bool {
+        self.pre_request.trim().is_empty() && self.post_response.trim().is_empty()
+    }
+}
+
+/// On disk each script is an array of lines, so diffs show changed lines.
+/// A plain string is accepted too.
+fn scripts_from_disk(value: Option<&Value>) -> Scripts {
+    let Some(Value::Object(m)) = value else {
+        return Scripts::default();
+    };
+    let text = |key: &str| match m.get(key) {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(lines)) => lines
+            .iter()
+            .map(|l| l.as_str().unwrap_or_default())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    };
+    Scripts {
+        pre_request: text("preRequest"),
+        post_response: text("postResponse"),
+    }
+}
+
+/// Merges the scripts into the existing `scripts` object (keeping unknown keys).
+fn scripts_to_disk(scripts: &Scripts, existing: Option<&Value>) -> Value {
+    let mut m = match existing {
+        Some(Value::Object(m)) => m.clone(),
+        _ => Map::new(),
+    };
+    for (key, code) in [
+        ("preRequest", &scripts.pre_request),
+        ("postResponse", &scripts.post_response),
+    ] {
+        let code = code.trim_end();
+        if code.trim().is_empty() {
+            m.remove(key);
+        } else {
+            let lines = code
+                .split('\n')
+                .map(|l| Value::String(l.trim_end_matches('\r').to_string()));
+            m.insert(key.into(), Value::Array(lines.collect()));
+        }
+    }
+    Value::Object(m)
 }
 
 // ---------------------------------------------------------------------------
@@ -347,6 +410,7 @@ pub fn read(workspace: &Path, rel: &str) -> AppResult<RequestDoc> {
         examples: examples_from_disk(map.get("examples"))?,
         auth: crate::auth::from_disk(map.get("authentication"))?,
         variables: list_field(&map, "variables")?,
+        scripts: scripts_from_disk(map.get("scripts")),
         settings,
     })
 }
@@ -411,6 +475,12 @@ pub fn save(workspace: &Path, rel: &str, doc: &RequestDoc) -> AppResult<RequestD
         &mut remove,
         "examples",
         examples_to_disk(&doc.examples)?,
+    );
+    set_or_remove(
+        &mut owned,
+        &mut remove,
+        "scripts",
+        scripts_to_disk(&doc.scripts, existing.get("scripts")),
     );
     match crate::auth::to_disk(&doc.auth)? {
         Some(v) => {
@@ -662,6 +732,43 @@ mod tests {
             read(dir.path(), &rel),
             Err(AppError::InvalidInput(_))
         ));
+    }
+
+    #[test]
+    fn scripts_are_stored_as_lines() {
+        let (dir, rel) = setup(
+            r#"{ "id": "r", "name": "x", "method": "GET", "url": "",
+                 "scripts": { "preRequest": "a();", "x-future": 1 } }"#,
+        );
+        let mut doc = read(dir.path(), &rel).unwrap();
+        assert_eq!(
+            doc.scripts.pre_request, "a();",
+            "a plain string is accepted"
+        );
+        doc.scripts.pre_request = String::new();
+        doc.scripts.post_response = "test('a', () => {\r\n  b();\r\n});\n\n".into();
+        let saved = save(dir.path(), &rel, &doc).unwrap();
+        assert_eq!(
+            saved.scripts.post_response,
+            "test('a', () => {\n  b();\n});"
+        );
+        let raw: Value =
+            serde_json::from_str(&fs::read_to_string(dir.path().join(&rel)).unwrap()).unwrap();
+        assert_eq!(
+            raw["scripts"],
+            serde_json::json!({ "x-future": 1, "postResponse": ["test('a', () => {", "  b();", "});"] })
+        );
+
+        let mut doc = saved;
+        doc.scripts.post_response = "  ".into();
+        save(dir.path(), &rel, &doc).unwrap();
+        let raw: Value =
+            serde_json::from_str(&fs::read_to_string(dir.path().join(&rel)).unwrap()).unwrap();
+        assert_eq!(
+            raw["scripts"],
+            serde_json::json!({ "x-future": 1 }),
+            "unknown keys kept"
+        );
     }
 
     #[test]

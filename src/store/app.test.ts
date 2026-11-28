@@ -33,7 +33,16 @@ const { useApp } = await import("./app");
 const { useEditors } = await import("./editors");
 const { emptyRequest } = await import("../lib/http");
 
-const settings: Settings = { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [] };
+const outcome = (o: Record<string, unknown>) => ({
+  response: null,
+  error: null,
+  preScript: null,
+  postScript: null,
+  scriptsSkipped: false,
+  ...o,
+});
+
+const settings: Settings = { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], trustedWorkspaces: [] };
 
 const request = (path: string) => ({
   kind: "request" as const,
@@ -170,7 +179,7 @@ describe("editor sending", () => {
     // Cancelling marks the request cancelled at once; a late result is ignored.
     useEditors.getState().cancel(ONE);
     expect(ipcMock.cancelRequest).toHaveBeenCalled();
-    resolveFirst({ status: 200 });
+    resolveFirst(outcome({ response: { status: 200 } }));
     await first;
     const editor = useEditors.getState().editors[ONE];
     expect(editor.inflight).toBeNull();
@@ -180,17 +189,39 @@ describe("editor sending", () => {
 
   it("sends the draft and stores the response", async () => {
     await openOne({ dirty: true });
-    ipcMock.sendRequest.mockResolvedValue({ status: 201 });
+    ipcMock.sendRequest.mockResolvedValue(outcome({ response: { status: 201 } }));
     useApp.getState().sendTab(ONE);
     await vi.waitFor(() => expect(useEditors.getState().editors[ONE].response).not.toBeNull());
     expect(ipcMock.sendRequest).toHaveBeenCalledWith(
       "/ws",
       { requestPath: ONE, environmentPath: null },
-      expect.objectContaining({ url: "https://changed", method: "GET", variables: [] }),
+      expect.objectContaining({ url: "https://changed", method: "GET", variables: [], scripts: { preRequest: "", postResponse: "" } }),
     );
     expect(useEditors.getState().editors[ONE].response).toEqual({ status: 201 });
     // The inspection is refreshed after sending (tokens may have changed).
     await vi.waitFor(() => expect(ipcMock.inspectRequest).toHaveBeenCalled());
+  });
+
+  it("keeps script results, including when a pre-request script stops the send", async () => {
+    await openOne();
+    const pre = { tests: [], logs: [{ level: "log", text: "hi" }], vars: {}, error: "Error: nope", durationMs: 1 };
+    ipcMock.sendRequest.mockResolvedValue(
+      outcome({ error: { kind: "script", message: "Pre-request script failed: Error: nope" }, preScript: pre }),
+    );
+    useApp.getState().sendTab(ONE);
+    await vi.waitFor(() => expect(useEditors.getState().editors[ONE].responseError).not.toBeNull());
+    const editor = useEditors.getState().editors[ONE];
+    expect(editor.response).toBeNull();
+    expect(editor.responseError?.kind).toBe("script");
+    expect(editor.preScript?.logs[0].text).toBe("hi");
+
+    const post = { tests: [{ name: "ok", passed: true, error: null }], logs: [], vars: { a: "1" }, error: null, durationMs: 1 };
+    ipcMock.sendRequest.mockResolvedValue(outcome({ response: { status: 200 }, postScript: post, scriptsSkipped: false }));
+    useApp.getState().sendTab(ONE);
+    await vi.waitFor(() => expect(useEditors.getState().editors[ONE].response).not.toBeNull());
+    expect(useEditors.getState().editors[ONE].responseError).toBeNull();
+    expect(useEditors.getState().editors[ONE].preScript).toBeNull();
+    expect(useEditors.getState().editors[ONE].postScript?.tests).toHaveLength(1);
   });
 
   it("keeps edits made while a save is in progress", async () => {
@@ -293,8 +324,8 @@ describe("tabs", () => {
 describe("M3: environments, tree operations and docs", () => {
   it("sends with the selected environment", async () => {
     await openOne();
-    useApp.setState({ settings: { ...settings, selectedEnvironments: { "/ws": "environments/Dev.json" }, gitHosts: [] } });
-    ipcMock.sendRequest.mockResolvedValue({ status: 200 });
+    useApp.setState({ settings: { ...settings, selectedEnvironments: { "/ws": "environments/Dev.json" }, gitHosts: [], trustedWorkspaces: [] } });
+    ipcMock.sendRequest.mockResolvedValue(outcome({ response: { status: 200 } }));
     useApp.getState().sendTab(ONE);
     await vi.waitFor(() => expect(ipcMock.sendRequest).toHaveBeenCalled());
     expect(ipcMock.sendRequest.mock.calls[0][1]).toEqual({ requestPath: ONE, environmentPath: "environments/Dev.json" });
@@ -303,7 +334,7 @@ describe("M3: environments, tree operations and docs", () => {
   it("ignores a selected environment that no longer exists", async () => {
     await openOne();
     useApp.setState({ settings: { ...settings, selectedEnvironments: { "/ws": "environments/Gone.json" } } });
-    ipcMock.sendRequest.mockResolvedValue({ status: 200 });
+    ipcMock.sendRequest.mockResolvedValue(outcome({ response: { status: 200 } }));
     useApp.getState().sendTab(ONE);
     await vi.waitFor(() => expect(ipcMock.sendRequest).toHaveBeenCalled());
     expect(ipcMock.sendRequest.mock.calls[0][1].environmentPath).toBeNull();

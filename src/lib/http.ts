@@ -15,6 +15,7 @@ export function emptyRequest(): RequestDoc {
     examples: [],
     auth: { type: "inherit" },
     variables: [],
+    scripts: { preRequest: "", postResponse: "" },
     settings: {},
   };
 }

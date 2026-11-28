@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { html } from "@codemirror/lang-html";
+import { javascript } from "@codemirror/lang-javascript";
 import { json } from "@codemirror/lang-json";
 import { xml } from "@codemirror/lang-xml";
 import {
@@ -56,8 +57,12 @@ const theme = EditorView.theme({
   ".cm-searchMatch": { backgroundColor: "var(--search-match)" },
 });
 
-function languageExtension(language: ViewerLanguage): Extension {
+export type EditorLanguage = ViewerLanguage | "javascript";
+
+function languageExtension(language: EditorLanguage): Extension {
   switch (language) {
+    case "javascript":
+      return javascript();
     case "json":
       return json();
     case "xml":
@@ -84,7 +89,7 @@ export function CodeEditor({
 }: {
   value: string;
   onChange?: (value: string) => void;
-  language?: ViewerLanguage;
+  language?: EditorLanguage;
   readOnly?: boolean;
   placeholder?: string;
   ariaLabel: string;

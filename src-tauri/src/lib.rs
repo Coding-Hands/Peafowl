@@ -3,6 +3,7 @@ mod containers;
 mod context;
 mod env;
 mod error;
+mod exec;
 mod fsutil;
 mod git;
 mod git_commands;
@@ -13,6 +14,8 @@ mod oauth;
 mod openapi;
 mod paths;
 mod request_doc;
+mod runner;
+mod scripting;
 mod secret_scan;
 mod secrets;
 mod sending;
@@ -25,7 +28,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::auth::Auth;
@@ -33,7 +36,8 @@ use crate::containers::{ContainerDoc, WorkspaceDoc};
 use crate::context::{InheritedHeader, RequestContext, VariableInfo};
 use crate::env::{EnvVariableSave, EnvironmentDoc};
 use crate::error::{AppError, AppResult};
-use crate::http::{HttpEngine, HttpResponse, SendRequest};
+use crate::exec::{Exec, RuntimeVars, SendOutcome};
+use crate::http::{HttpEngine, SendRequest};
 use crate::items::{Direction, NewItem};
 use crate::model::Variable;
 use crate::oauth::{OAuthManager, TokenStatus};
@@ -163,11 +167,23 @@ async fn init_workspace(
         move || workspace::init(&dir, &name)
     })
     .await?;
+    // A workspace created here only has scripts the user writes.
+    store.set_trusted(&ws.path, true)?;
     let settings = store.record_recent(&dir, &ws.name, now_ms())?;
     Ok(OpenedWorkspace {
         workspace: ws,
         settings,
     })
+}
+
+/// Trusts (or stops trusting) a workspace's scripts.
+#[tauri::command]
+fn set_workspace_trust(
+    store: State<'_, SettingsStore>,
+    path: String,
+    trusted: bool,
+) -> AppResult<Settings> {
+    store.set_trusted(&path, trusted)
 }
 
 /// Re-reads a workspace from disk without touching the recent list.
@@ -381,14 +397,21 @@ async fn reveal_secret(
 #[tauri::command]
 async fn inspect_request(
     secrets: State<'_, Secrets>,
+    runtime: State<'_, RuntimeVars>,
     workspace_path: String,
     context: RequestContext,
     variables: Vec<Variable>,
     auth: Auth,
 ) -> AppResult<RequestInspection> {
     let secrets = secrets.inner().clone();
+    let runtime_vars = runtime.get(&workspace_path);
     in_workspace(workspace_path, move |w| {
-        let res = context::resolve(w, &secrets, &context, &variables, &auth)?;
+        let mut res = context::resolve(w, &secrets, &context, &variables, &auth)?;
+        exec::push_layer(
+            &mut res,
+            runtime_vars.into_iter().collect(),
+            exec::RUNTIME_LABEL,
+        );
         let auth = sending::inspect(w, context.environment_path.as_deref(), &secrets, &res);
         Ok(RequestInspection {
             variables: res.variables,
@@ -399,9 +422,11 @@ async fn inspect_request(
     .await
 }
 
-/// Resolves variables, inherited headers and effective auth for a request.
+/// Resolves variables, inherited headers and effective auth for a request
+/// (runtime variables included).
 async fn resolve_request(
     secrets: &Secrets,
+    runtime: &RuntimeVars,
     workspace_path: &str,
     context: &RequestContext,
     variables: Vec<Variable>,
@@ -409,40 +434,163 @@ async fn resolve_request(
 ) -> AppResult<(PathBuf, context::Resolution)> {
     let dir = workspace_dir(workspace_path)?;
     let (secrets, ctx, d) = (secrets.clone(), context.clone(), dir.clone());
-    let res = blocking(move || context::resolve(&d, &secrets, &ctx, &variables, &auth)).await?;
+    let mut res = blocking(move || context::resolve(&d, &secrets, &ctx, &variables, &auth)).await?;
+    exec::push_layer(
+        &mut res,
+        runtime.get(workspace_path).into_iter().collect(),
+        exec::RUNTIME_LABEL,
+    );
     Ok((dir, res))
 }
 
+/// Runs a request with its scripts. Failures (variables, scripts, network)
+/// come back in the outcome so script logs and test results are kept.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn send_request(
     engine: State<'_, HttpEngine>,
     secrets: State<'_, Secrets>,
     oauth: State<'_, OAuthManager>,
+    runtime: State<'_, RuntimeVars>,
+    settings: State<'_, SettingsStore>,
     workspace_path: String,
     context: RequestContext,
-    mut request: SendRequest,
-) -> AppResult<HttpResponse> {
-    let secrets = secrets.inner().clone();
-    let (dir, res) = resolve_request(
-        &secrets,
-        &workspace_path,
-        &context,
-        request.variables.clone(),
-        request.auth.clone(),
+    request: SendRequest,
+) -> AppResult<SendOutcome> {
+    let dir = workspace_dir(&workspace_path)?;
+    let x = Exec {
+        workspace: dir,
+        trusted: settings.is_trusted(&workspace_path),
+        workspace_key: workspace_path,
+        context,
+        request,
+        data: Default::default(),
+        iteration: 1,
+    };
+    Ok(exec::execute(&engine, secrets.inner(), &oauth, &runtime, x).await)
+}
+
+/// Clears the runtime variables scripts have set in a workspace.
+#[tauri::command]
+fn clear_runtime_variables(runtime: State<'_, RuntimeVars>, workspace_path: String) {
+    runtime.clear(&workspace_path);
+}
+
+// --- Collection runner ----------------------------------------------------------
+
+/// Shows a native file dialog for a CSV or JSON data file and parses it.
+/// Returns None if the user cancelled.
+#[tauri::command]
+async fn runner_open_data_file(app: AppHandle) -> AppResult<Option<runner::DataFile>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Choose a data file")
+        .add_filter("Data (CSV or JSON)", &["csv", "json"])
+        .pick_file(move |path| {
+            let _ = tx.send(path);
+        });
+    let Some(path) = rx.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let path = path
+        .into_path()
+        .map_err(|e| AppError::InvalidInput(format!("Unsupported location: {e}")))?;
+    blocking(move || {
+        if std::fs::metadata(&path)?.len() > runner::MAX_DATA_FILE_BYTES {
+            return Err(AppError::InvalidInput(format!(
+                "The data file is larger than {} MB.",
+                runner::MAX_DATA_FILE_BYTES / 1024 / 1024
+            )));
+        }
+        let text = String::from_utf8(std::fs::read(&path)?)
+            .map_err(|_| AppError::InvalidInput("The data file must be UTF-8 text.".into()))?;
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        runner::parse_data(&name, &text).map(Some)
+    })
+    .await
+}
+
+/// Runs a collection or folder. Progress arrives as `runner-progress` events.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn run_collection(
+    app: AppHandle,
+    engine: State<'_, HttpEngine>,
+    secrets: State<'_, Secrets>,
+    oauth: State<'_, OAuthManager>,
+    runtime: State<'_, RuntimeVars>,
+    manager: State<'_, runner::RunnerManager>,
+    settings: State<'_, SettingsStore>,
+    workspace_path: String,
+    run_id: String,
+    options: runner::RunOptions,
+) -> AppResult<runner::RunSummary> {
+    let dir = workspace_dir(&workspace_path)?;
+    let trusted = settings.is_trusted(&workspace_path);
+    let services = runner::Services {
+        engine: &engine,
+        secrets: secrets.inner(),
+        oauth: &oauth,
+        runtime: &runtime,
+        manager: &manager,
+    };
+    runner::run(
+        services,
+        dir,
+        workspace_path,
+        trusted,
+        run_id,
+        options,
+        |event| {
+            let _ = app.emit("runner-progress", event);
+        },
     )
-    .await?;
-    let auth_out = sending::auth_output(
-        &dir,
-        context.environment_path.as_deref(),
-        &secrets,
-        &oauth,
-        &res,
-    )
-    .await?;
-    request.headers = context::merge_headers(&res.inherited_headers, &request.headers);
-    request.extra_headers = auth_out.headers;
-    request.extra_query = auth_out.query;
-    engine.send(request, &res.scopes).await
+    .await
+}
+
+#[tauri::command]
+fn cancel_run(
+    engine: State<'_, HttpEngine>,
+    manager: State<'_, runner::RunnerManager>,
+    run_id: String,
+) -> bool {
+    manager.cancel(&run_id, &engine)
+}
+
+/// Asks where to save a text file (e.g. a test report), then writes it. The
+/// path comes from the native dialog, never from the webview. Returns the
+/// saved path, or None if the user cancelled.
+#[tauri::command]
+async fn save_text_file(
+    app: AppHandle,
+    title: String,
+    file_name: String,
+    filter_name: String,
+    extension: String,
+    contents: String,
+) -> AppResult<Option<String>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title(title)
+        .set_file_name(file_name)
+        .add_filter(filter_name, &[extension.as_str()])
+        .save_file(move |path| {
+            let _ = tx.send(path);
+        });
+    let Some(path) = rx.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let path = path
+        .into_path()
+        .map_err(|e| AppError::InvalidInput(format!("Unsupported save location: {e}")))?;
+    let shown = path.display().to_string();
+    blocking(move || Ok(std::fs::write(&path, contents)?)).await?;
+    Ok(Some(shown))
 }
 
 /// Gets a new OAuth 2.0 token for the request's effective auth. For the
@@ -451,13 +599,22 @@ async fn send_request(
 async fn oauth_get_token(
     secrets: State<'_, Secrets>,
     oauth: State<'_, OAuthManager>,
+    runtime: State<'_, RuntimeVars>,
     workspace_path: String,
     context: RequestContext,
     variables: Vec<Variable>,
     auth: Auth,
 ) -> AppResult<TokenStatus> {
     let secrets = secrets.inner().clone();
-    let (dir, res) = resolve_request(&secrets, &workspace_path, &context, variables, auth).await?;
+    let (dir, res) = resolve_request(
+        &secrets,
+        &runtime,
+        &workspace_path,
+        &context,
+        variables,
+        auth,
+    )
+    .await?;
     let (key, resolved) =
         sending::oauth_target(&dir, context.environment_path.as_deref(), &res)?
             .ok_or_else(|| AppError::InvalidInput("This request doesn't use OAuth 2.0.".into()))?;
@@ -479,13 +636,22 @@ fn oauth_cancel(oauth: State<'_, OAuthManager>) -> bool {
 #[tauri::command]
 async fn oauth_clear_token(
     secrets: State<'_, Secrets>,
+    runtime: State<'_, RuntimeVars>,
     workspace_path: String,
     context: RequestContext,
     variables: Vec<Variable>,
     auth: Auth,
 ) -> AppResult<()> {
     let secrets = secrets.inner().clone();
-    let (dir, res) = resolve_request(&secrets, &workspace_path, &context, variables, auth).await?;
+    let (dir, res) = resolve_request(
+        &secrets,
+        &runtime,
+        &workspace_path,
+        &context,
+        variables,
+        auth,
+    )
+    .await?;
     if let Some((key, _)) = sending::oauth_target(&dir, context.environment_path.as_deref(), &res)?
     {
         blocking(move || oauth::clear(&secrets, &key)).await?;
@@ -623,12 +789,15 @@ pub fn run() {
             app.manage(OAuthManager::new());
             app.manage(git::Git::new());
             app.manage(openapi::SpecSessions::default());
+            app.manage(RuntimeVars::default());
+            app.manage(runner::RunnerManager::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_settings,
             update_settings,
             remove_recent_workspace,
+            set_workspace_trust,
             open_workspace,
             init_workspace,
             reload_workspace,
@@ -652,6 +821,11 @@ pub fn run() {
             reveal_secret,
             inspect_request,
             send_request,
+            clear_runtime_variables,
+            runner_open_data_file,
+            run_collection,
+            cancel_run,
+            save_text_file,
             oauth_get_token,
             oauth_cancel,
             oauth_clear_token,

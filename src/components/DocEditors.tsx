@@ -3,7 +3,7 @@ import { Check, Eye, EyeOff, Loader2, Lock, LockOpen, Save, Trash2, TriangleExcl
 import { ipc, toAppError } from "../lib/ipc";
 import type { ContainerDoc, WorkspaceDoc } from "../lib/types";
 import { cn, shortcutLabel } from "../lib/utils";
-import { selectedEnvironment, useApp, nodeForPath, type Tab } from "../store/app";
+import { selectTrusted, selectedEnvironment, useApp, nodeForPath, type Tab } from "../store/app";
 import { isDocDirty, useDocs, type DocEditor, type EnvDraft, type EnvRow } from "../store/docs";
 import { AuthEditor } from "./AuthEditor";
 import { KeyValueTable } from "./KeyValueTable";
@@ -190,13 +190,35 @@ export function WorkspaceSettingsEditor({ tab }: { tab: Tab }) {
           <section className="rounded-md border border-line bg-surface p-3 text-xs text-muted">
             <h2 className="mb-1 font-semibold text-fg">Variable precedence</h2>
             <p>
-              Lowest to highest: workspace → collection → environment → folders (outer to inner) → request. A later
-              level replaces a variable of the same name.
+              Lowest to highest: workspace → collection → environment → folders (outer to inner) → request → data file
+              row (collection runner) → runtime variables set by scripts. A later level replaces a variable of the same
+              name.
             </p>
           </section>
+          <ScriptTrust />
         </>
       )}
     </Shell>
+  );
+}
+
+/** Whether this workspace's scripts may run on this computer (a local setting). */
+function ScriptTrust() {
+  const trusted = useApp(selectTrusted);
+  const setTrust = useApp((s) => s.setTrust);
+  return (
+    <section aria-label="Scripts" className="rounded-md border border-line bg-surface p-3 text-xs">
+      <h2 className="mb-1 font-semibold">Scripts</h2>
+      <p className="text-muted">
+        {trusted
+          ? "Scripts in this workspace run when you send requests and run collections on this computer."
+          : "Scripts in this workspace don't run on this computer. Trust the workspace once you've reviewed its scripts."}{" "}
+        This setting is not shared through Git.
+      </p>
+      <Button className="mt-2 h-7 text-xs" onClick={() => void setTrust(!trusted)}>
+        {trusted ? "Stop trusting scripts" : "Trust workspace…"}
+      </Button>
+    </section>
   );
 }
 

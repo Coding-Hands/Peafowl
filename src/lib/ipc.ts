@@ -12,7 +12,10 @@ import type {
   ContainerDoc,
   EnvironmentDoc,
   EnvVariableSave,
-  HttpResponse,
+  DataFile,
+  RunOptions,
+  RunSummary,
+  SendOutcome,
   ItemChange,
   NewItemKind,
   OpenedWorkspace,
@@ -40,6 +43,7 @@ export const ipc = {
   getSettings: () => invoke<Settings>("get_settings"),
   updateSettings: (patch: SettingsPatch) => invoke<Settings>("update_settings", { patch }),
   removeRecentWorkspace: (path: string) => invoke<Settings>("remove_recent_workspace", { path }),
+  setWorkspaceTrust: (path: string, trusted: boolean) => invoke<Settings>("set_workspace_trust", { path, trusted }),
   openWorkspace: (path: string) => invoke<OpenedWorkspace>("open_workspace", { path }),
   initWorkspace: (path: string, name: string) =>
     invoke<OpenedWorkspace>("init_workspace", { path, name }),
@@ -93,7 +97,18 @@ export const ipc = {
   addEnvironmentSecret: (workspacePath: string, path: string, name: string, value: string) =>
     invoke<EnvironmentDoc>("add_environment_secret", { workspacePath, path, name, value }),
   sendRequest: (workspacePath: string, context: RequestContext, request: SendRequest) =>
-    invoke<HttpResponse>("send_request", { workspacePath, context, request }),
+    invoke<SendOutcome>("send_request", { workspacePath, context, request }),
+  clearRuntimeVariables: (workspacePath: string) => invoke<void>("clear_runtime_variables", { workspacePath }),
+  runner: {
+    /** Shows a native file dialog in Rust; null if cancelled. */
+    openDataFile: () => invoke<DataFile | null>("runner_open_data_file"),
+    run: (workspacePath: string, runId: string, options: RunOptions) =>
+      invoke<RunSummary>("run_collection", { workspacePath, runId, options }),
+    cancel: (runId: string) => invoke<boolean>("cancel_run", { runId }),
+  },
+  /** Shows a native save dialog; resolves to the saved path or null if cancelled. */
+  saveTextFile: (title: string, fileName: string, filterName: string, extension: string, contents: string) =>
+    invoke<string | null>("save_text_file", { title, fileName, filterName, extension, contents }),
   cancelRequest: (requestId: string) => invoke<boolean>("cancel_request", { requestId }),
   openapi: {
     /** Shows a native file dialog in Rust; null if cancelled. */

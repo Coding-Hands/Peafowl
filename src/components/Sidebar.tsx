@@ -61,6 +61,7 @@ function nodeMenu(node: TreeNode): MenuEntry[] {
             { label: "New request", onSelect: () => a.createItem("request", node.path) },
             { label: "New folder", onSelect: () => a.createItem("folder", node.path) },
             { separator: true as const },
+            { label: node.kind === "folder" ? "Run folder…" : "Run collection…", onSelect: () => a.openRunner(node.path) },
             { label: "Settings…", onSelect: () => a.openDoc("container", node.path) },
           ]),
       { label: "Rename…", shortcut: "F2", onSelect: () => a.renameItem(node.path) },

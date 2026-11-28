@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { ipc, newId, toAppError } from "../lib/ipc";
 import { emptyRequest, remapPath, sameDoc } from "../lib/http";
-import type { AppError, HttpResponse, RequestContext, RequestDoc, RequestInspection } from "../lib/types";
+import type { AppError, HttpResponse, RequestContext, RequestDoc, RequestInspection, ScriptOutcome } from "../lib/types";
 
 /** Editing state for one request tab. */
 export interface Editor {
@@ -18,6 +18,11 @@ export interface Editor {
   inflight: string | null;
   response: HttpResponse | null;
   responseError: AppError | null;
+  /** Script results from the last send. */
+  preScript: ScriptOutcome | null;
+  postScript: ScriptOutcome | null;
+  /** The last send skipped scripts because the workspace isn't trusted. */
+  scriptsSkipped: boolean;
   /** Variables in scope and inherited headers, for display. */
   inspection: RequestInspection | null;
 }
@@ -65,6 +70,9 @@ const blankEditor = (filePath: string | null): Editor => ({
   inflight: null,
   response: null,
   responseError: null,
+  preScript: null,
+  postScript: null,
+  scriptsSkipped: false,
   inspection: null,
 });
 
@@ -122,11 +130,12 @@ export const useEditors = create<EditorsState>((set, get) => {
       const editor = get().editors[key];
       if (!editor || editor.status !== "ready" || editor.inflight) return;
       const requestId = newId();
-      const { method, url, headers, body, settings, variables, auth } = editor.draft;
+      const { name, method, url, headers, body, settings, variables, auth, scripts } = editor.draft;
       patch(key, { inflight: requestId, responseError: null });
       try {
-        const response = await ipc.sendRequest(ctx.workspacePath, contextFor(editor, ctx), {
+        const out = await ipc.sendRequest(ctx.workspacePath, contextFor(editor, ctx), {
           requestId,
+          name,
           method,
           url,
           headers,
@@ -134,12 +143,22 @@ export const useEditors = create<EditorsState>((set, get) => {
           settings,
           variables,
           auth,
+          scripts,
         });
-        if (get().editors[key]?.inflight === requestId) patch(key, { inflight: null, response });
-      } catch (err) {
         // Ignore results of requests that were cancelled or superseded.
         if (get().editors[key]?.inflight === requestId) {
-          patch(key, { inflight: null, response: null, responseError: toAppError(err) });
+          patch(key, {
+            inflight: null,
+            response: out.response,
+            responseError: out.error,
+            preScript: out.preScript,
+            postScript: out.postScript,
+            scriptsSkipped: out.scriptsSkipped,
+          });
+        }
+      } catch (err) {
+        if (get().editors[key]?.inflight === requestId) {
+          patch(key, { inflight: null, response: null, responseError: toAppError(err), preScript: null, postScript: null });
         }
       }
       // Sending can fetch or refresh an OAuth token; show its new state.

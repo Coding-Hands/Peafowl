@@ -12,15 +12,19 @@ import {
 import { ipc, toAppError } from "../lib/ipc";
 import type { AppError, AppErrorKind, HttpResponse } from "../lib/types";
 import { cn, shortcutLabel } from "../lib/utils";
-import { useApp } from "../store/app";
+import { selectTrusted, useApp } from "../store/app";
 import { useEditors, type Editor } from "../store/editors";
 import { CodeEditor } from "./CodeEditor";
+import { ConsoleList, TestCount, TestList, allLogs, allTests } from "./ScriptResults";
+import { TrustBanner } from "./ScriptsEditor";
 import { Button, Kbd } from "./ui";
 
-type Section = "body" | "headers" | "cookies";
+type Section = "body" | "headers" | "cookies" | "tests" | "console";
 
 export function ResponseViewer({ tabKey, editor }: { tabKey: string; editor: Editor }) {
   const cancel = useEditors((s) => s.cancel);
+  // The last send skipped scripts, and the workspace still isn't trusted.
+  const skipped = useApp((s) => editor.scriptsSkipped && !selectTrusted(s));
 
   if (editor.inflight) {
     return (
@@ -34,7 +38,28 @@ export function ResponseViewer({ tabKey, editor }: { tabKey: string; editor: Edi
       </div>
     );
   }
-  if (editor.responseError) return <ErrorView error={editor.responseError} />;
+  if (editor.responseError) {
+    const logs = allLogs(editor.preScript, null);
+    const tests = allTests(editor.preScript, null);
+    return (
+      <div className="h-full overflow-auto">
+        {skipped && <TrustBanner className="m-3 mb-0" />}
+        <ErrorView error={editor.responseError} />
+        {tests.length > 0 && (
+          <section aria-label="Pre-request tests">
+            <h4 className="px-3 pb-1 text-xs font-medium text-muted">Tests</h4>
+            <TestList tests={tests} />
+          </section>
+        )}
+        {logs.length > 0 && (
+          <section aria-label="Pre-request console" className="mt-2">
+            <h4 className="px-3 pb-1 text-xs font-medium text-muted">Console</h4>
+            <ConsoleList logs={logs} />
+          </section>
+        )}
+      </div>
+    );
+  }
   if (!editor.response) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 text-muted">
@@ -45,7 +70,7 @@ export function ResponseViewer({ tabKey, editor }: { tabKey: string; editor: Edi
       </div>
     );
   }
-  return <ResponseView response={editor.response} />;
+  return <ResponseView response={editor.response} editor={editor} skipped={skipped} />;
 }
 
 const ERROR_TITLES: Partial<Record<AppErrorKind, string>> = {
@@ -57,6 +82,7 @@ const ERROR_TITLES: Partial<Record<AppErrorKind, string>> = {
   invalidInput: "Request is not valid",
   responseTooLarge: "Response too large",
   auth: "Authentication failed",
+  script: "Pre-request script failed",
 };
 
 function ErrorView({ error }: { error: AppError }) {
@@ -66,7 +92,12 @@ function ErrorView({ error }: { error: AppError }) {
       <h3 className={cn("font-semibold", cancelled ? "text-muted" : "text-danger")}>
         {ERROR_TITLES[error.kind] ?? "Request failed"}
       </h3>
-      {!cancelled && <p className="selectable mt-1 whitespace-pre-wrap">{error.message}</p>}
+      {!cancelled && (
+        <p className="selectable mt-1 whitespace-pre-wrap">
+          {error.kind === "script" ? error.message.replace(/^Pre-request script failed: /, "") : error.message}
+        </p>
+      )}
+      {error.kind === "script" && <p className="mt-2 text-xs text-muted">The request was not sent.</p>}
       {error.kind === "tls" && (
         <p className="mt-2 text-xs text-muted">
           If you trust this server (for example, a local development server with a self-signed certificate), you can
@@ -85,8 +116,11 @@ const TONE_CLASSES: Record<StatusTone, string> = {
   info: "bg-hover text-muted",
 };
 
-function ResponseView({ response }: { response: HttpResponse }) {
+function ResponseView({ response, editor, skipped }: { response: HttpResponse; editor: Editor; skipped: boolean }) {
   const [section, setSection] = useState<Section>("body");
+  const tests = allTests(editor.preScript, editor.postScript);
+  const logs = allLogs(editor.preScript, editor.postScript);
+  const postError = editor.postScript?.error ?? null;
   const cookies = useMemo(
     () =>
       response.headers
@@ -99,6 +133,8 @@ function ResponseView({ response }: { response: HttpResponse }) {
     { id: "body", label: "Body" },
     { id: "headers", label: "Headers", count: response.headers.length },
     { id: "cookies", label: "Cookies", count: cookies.length },
+    ...(tests.length || editor.postScript ? [{ id: "tests" as const, label: "Tests" }] : []),
+    ...(logs.length ? [{ id: "console" as const, label: "Console", count: logs.length }] : []),
   ];
 
   return (
@@ -141,11 +177,20 @@ function ResponseView({ response }: { response: HttpResponse }) {
           >
             {s.label}
             {s.count !== undefined && <span className="text-[10px] text-muted">{s.count}</span>}
+            {s.id === "tests" && <TestCount tests={tests} />}
           </button>
         ))}
       </div>
+      {skipped && <TrustBanner className="mx-3 mt-2 shrink-0" />}
+      {postError && (
+        <p role="alert" className="selectable mx-3 mt-2 shrink-0 rounded-md border border-danger/40 bg-danger/10 p-2 text-xs">
+          <span className="font-medium text-danger">Post-response script error:</span> {postError}
+        </p>
+      )}
       <div role="tabpanel" className="min-h-0 flex-1 overflow-auto">
         {section === "body" && <BodyView response={response} />}
+        {section === "tests" && <TestList tests={tests} empty="The post-response script ran no tests." />}
+        {section === "console" && <ConsoleList logs={logs} />}
         {section === "headers" && (
           <NameValueTable label="Response headers" rows={response.headers.map((h) => [h.name, h.value])} />
         )}

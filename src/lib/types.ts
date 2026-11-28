@@ -20,6 +20,8 @@ export interface Settings {
   selectedEnvironments: Record<string, string>;
   /** HTTPS Git hosts with an app-stored access token. */
   gitHosts: GitHost[];
+  /** Workspaces whose scripts may run. */
+  trustedWorkspaces: string[];
 }
 
 export interface GitHost {
@@ -326,7 +328,14 @@ export interface RequestDoc {
   examples: RequestExample[];
   auth: Auth;
   variables: Variable[];
+  scripts: Scripts;
   settings: RequestSettings;
+}
+
+/** Pre-request and post-response scripts (JavaScript). */
+export interface Scripts {
+  preRequest: string;
+  postResponse: string;
 }
 
 export interface RequestExample {
@@ -362,6 +371,9 @@ export interface SendRequest {
   settings: RequestSettings;
   variables: Variable[];
   auth: Auth;
+  scripts: Scripts;
+  /** For scripts (`req.name`). */
+  name: string;
 }
 
 export interface ResponseHeader {
@@ -390,6 +402,90 @@ export interface HttpResponse {
   requestUrl: string;
 }
 
+// --- Scripts and the runner (src-tauri/src/scripting, exec.rs, runner.rs) -----------
+
+export interface TestResult {
+  name: string;
+  passed: boolean;
+  error: string | null;
+}
+
+export interface LogLine {
+  level: "log" | "info" | "warn" | "error" | "debug";
+  text: string;
+}
+
+export interface ScriptOutcome {
+  tests: TestResult[];
+  logs: LogLine[];
+  /** Runtime variable changes; null means unset. */
+  vars: Record<string, string | null>;
+  error: string | null;
+  durationMs: number;
+}
+
+/** Result of Send: a response, or the error that prevented one, plus script results. */
+export interface SendOutcome {
+  response: HttpResponse | null;
+  error: AppError | null;
+  preScript: ScriptOutcome | null;
+  postScript: ScriptOutcome | null;
+  /** The request has scripts but the workspace isn't trusted. */
+  scriptsSkipped: boolean;
+}
+
+export type DataRow = Record<string, string>;
+
+export interface DataFile {
+  fileName: string;
+  columns: string[];
+  rows: DataRow[];
+}
+
+export interface RunOptions {
+  containerPath: string;
+  environmentPath: string | null;
+  iterations: number;
+  delayMs: number;
+  stopOnFailure: boolean;
+  data: DataRow[];
+}
+
+export interface RunItemResult {
+  iteration: number;
+  index: number;
+  path: string;
+  name: string;
+  method: string;
+  url: string;
+  status: number | null;
+  statusText: string | null;
+  timeMs: number | null;
+  size: number | null;
+  error: string | null;
+  preScript: ScriptOutcome | null;
+  postScript: ScriptOutcome | null;
+  scriptsSkipped: boolean;
+  passed: boolean;
+}
+
+export interface RunSummary {
+  runId: string;
+  containerPath: string;
+  iterations: number;
+  requests: string[];
+  results: RunItemResult[];
+  cancelled: boolean;
+  stoppedOnFailure: boolean;
+  startedAt: number;
+  durationMs: number;
+  scriptsTrusted: boolean;
+}
+
+export type RunEvent =
+  | { type: "started"; runId: string; iterations: number; requests: string[] }
+  | { type: "result"; runId: string; result: RunItemResult };
+
 export type AppErrorKind =
   | "io"
   | "invalidJson"
@@ -398,6 +494,7 @@ export type AppErrorKind =
   | "alreadyAWorkspace"
   | "unsupportedFormatVersion"
   | "invalidInput"
+  | "script"
   | "unresolvedVariables"
   | "timeout"
   | "connection"

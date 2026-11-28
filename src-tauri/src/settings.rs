@@ -47,6 +47,10 @@ pub struct Settings {
     /// HTTPS Git hosts with an app-stored access token (the token itself is
     /// in the OS credential store).
     pub git_hosts: Vec<GitHost>,
+    /// Workspaces whose scripts may run (plan §6.5). Scripts in other
+    /// workspaces (cloned, pulled or opened from elsewhere) are skipped until
+    /// the user reviews and trusts them.
+    pub trusted_workspaces: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -158,6 +162,24 @@ impl SettingsStore {
         self.update(|s| s.git_hosts.retain(|h| h.host != host))
     }
 
+    pub fn is_trusted(&self, path: &str) -> bool {
+        self.lock()
+            .trusted_workspaces
+            .iter()
+            .any(|p| same_path(p, path))
+    }
+
+    pub fn set_trusted(&self, path: &str, trusted: bool) -> AppResult<Settings> {
+        let path = path.to_string();
+        self.update(move |s| {
+            s.trusted_workspaces.retain(|p| !same_path(p, &path));
+            if trusted {
+                s.trusted_workspaces.push(path);
+                s.trusted_workspaces.sort();
+            }
+        })
+    }
+
     pub fn remove_recent(&self, path: &str) -> AppResult<Settings> {
         self.update(|s| s.recent_workspaces.retain(|r| !same_path(&r.path, path)))
     }
@@ -256,6 +278,18 @@ mod tests {
 
         let s = store.remove_recent("/ws/5").unwrap();
         assert!(s.recent_workspaces.iter().all(|r| r.path != "/ws/5"));
+    }
+
+    #[test]
+    fn workspace_trust() {
+        let (_dir, store) = store();
+        assert!(!store.is_trusted("/ws/a"));
+        store.set_trusted("/ws/a", true).unwrap();
+        store.set_trusted("/ws/a", true).unwrap();
+        assert!(store.is_trusted("/ws/a"));
+        assert_eq!(store.get().trusted_workspaces, ["/ws/a"]);
+        store.set_trusted("/ws/a", false).unwrap();
+        assert!(!store.is_trusted("/ws/a"));
     }
 
     #[test]

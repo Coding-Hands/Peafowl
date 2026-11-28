@@ -35,7 +35,7 @@ pub enum AppError {
     InvalidInput(String),
 
     #[error(
-        "Unresolved variables: {}. Environments and variables arrive in milestone M3; for now, replace them with literal values.",
+        "Unresolved variables: {}. Define them in the selected environment, the workspace, collection, folder or request, or select an environment that has them.",
         .0.iter().map(|v| format!("{{{{{v}}}}}")).collect::<Vec<_>>().join(", ")
     )]
     UnresolvedVariables(Vec<String>),
@@ -66,6 +66,10 @@ pub enum AppError {
 
     #[error("{0}")]
     Git(String),
+
+    /// A pre-request script failed, so the request was not sent.
+    #[error("Pre-request script failed: {0}")]
+    Script(String),
 
     #[error(
         "Git is not installed or not on the PATH. Install Git (https://git-scm.com/downloads) and restart the app."
@@ -101,6 +105,7 @@ impl AppError {
             AppError::NotFound(_) => "notFound",
             AppError::Auth(_) => "auth",
             AppError::Git(_) => "git",
+            AppError::Script(_) => "script",
             AppError::GitMissing => "gitMissing",
             AppError::GitDiverged => "gitDiverged",
             AppError::GitIdentityMissing => "gitIdentityMissing",

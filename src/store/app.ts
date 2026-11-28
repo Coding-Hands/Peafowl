@@ -17,13 +17,14 @@ import type {
 import { ancestorPaths, baseName, findNode } from "../lib/utils";
 import { docKey, isDocDirty, useDocs, type DocKind } from "./docs";
 import { dirtyKeys, isDirty, useEditors } from "./editors";
+import { useRunner } from "./runner";
 
-export type TabKind = "request" | DocKind | "git";
+export type TabKind = "request" | DocKind | "git" | "runner";
 
 export interface Tab {
   /**
    * Request tabs use the file path (or "scratch:<n>"); other tabs use
-   * "container:<path>", "environment:<path>" or "workspace".
+   * "container:<path>", "environment:<path>", "runner:<path>" or "workspace".
    */
   key: string;
   kind: TabKind;
@@ -100,6 +101,12 @@ interface AppState {
   openRequest: (path: string) => void;
   openDoc: (kind: DocKind, path: string | null) => void;
   openGit: () => void;
+  /** Opens the collection runner for a collection or folder. */
+  openRunner: (path: string) => void;
+  /** Trusts (or stops trusting) the open workspace's scripts. */
+  setTrust: (trusted: boolean) => Promise<void>;
+  /** Forgets the variables scripts have set in this workspace. */
+  clearRuntimeVariables: () => Promise<void>;
   /** Re-reads the tree and clean editors after files changed on disk (e.g. a pull). */
   refreshFromDisk: () => Promise<void>;
   newScratchRequest: () => void;
@@ -176,6 +183,7 @@ export const useApp = create<AppState>((set, get) => {
   function resetEditors() {
     useEditors.getState().reset();
     useDocs.getState().reset();
+    useRunner.getState().reset();
   }
 
   function showWorkspace(workspace: Workspace, settings?: Settings) {
@@ -196,6 +204,7 @@ export const useApp = create<AppState>((set, get) => {
   function removeTab(key: string) {
     useEditors.getState().remove(key);
     useDocs.getState().remove(key);
+    useRunner.getState().remove(key);
     set((s) => {
       const index = s.tabs.findIndex((t) => t.key === key);
       if (index === -1) return {};
@@ -222,6 +231,9 @@ export const useApp = create<AppState>((set, get) => {
       }
       return remapPath(key, from, to);
     };
+    for (const t of get().tabs) {
+      if (t.kind === "runner" && remapKey(t.key) !== t.key) useRunner.getState().remap(t.key, remapKey(t.key));
+    }
     set((s) => ({
       tabs: s.tabs.map((t) => ({ ...t, key: remapKey(t.key), path: t.path ? remapPath(t.path, from, to) : null })),
       activeTab: s.activeTab ? remapKey(s.activeTab) : null,
@@ -478,6 +490,34 @@ export const useApp = create<AppState>((set, get) => {
 
     openGit: () => openTab({ key: "git", kind: "git", path: null }),
 
+    openRunner: (path) => {
+      const key = `runner:${path}`;
+      useRunner.getState().ensure(key);
+      openTab({ key, kind: "runner", path });
+    },
+
+    setTrust: async (trusted) => {
+      const workspace = get().workspace;
+      if (!workspace) return;
+      if (trusted) {
+        const ok = await confirmDialog(
+          `Scripts in "${workspace.name}" will run when you send requests or run collections. They can read your variables and secrets in this workspace and send them in requests.\n\nOnly trust workspaces whose scripts you have reviewed or whose authors you trust.`,
+          "Trust this workspace?",
+          "Trust and run scripts",
+        );
+        if (!ok) return;
+      }
+      await run(async () => {
+        set({ settings: await ipc.setWorkspaceTrust(workspace.path, trusted) });
+      });
+    },
+
+    clearRuntimeVariables: () =>
+      run(async () => {
+        await ipc.clearRuntimeVariables(ws().path);
+        bump();
+      }),
+
     refreshFromDisk: async () => {
       const workspace = get().workspace;
       if (!workspace) return;
@@ -621,6 +661,14 @@ export const selectRecent = (s: AppState) => s.settings?.recentWorkspaces ?? NO_
 export const selectWarnings = (s: AppState) => s.workspace?.warnings ?? NO_WARNINGS;
 export const selectEnvironments = (s: AppState) => s.workspace?.environments ?? NO_ENVIRONMENTS;
 export const selectGitHosts = (s: AppState) => s.settings?.gitHosts ?? NO_GIT_HOSTS;
+/** Whether the open workspace's scripts may run. */
+export const selectTrusted = (s: AppState) =>
+  !!s.workspace && (s.settings?.trustedWorkspaces ?? []).some((p) => samePath(p, s.workspace!.path));
+
+/** Windows paths are case-insensitive, as in the Rust side. */
+function samePath(a: string, b: string): boolean {
+  return /^[a-z]:[\\/]/i.test(a) ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
 
 /** Looks up the tree node for a path, or `null` if it has disappeared. */
 export function nodeForPath(workspace: Workspace | null, path: string | null): TreeNode | null {

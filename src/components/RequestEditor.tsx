@@ -22,10 +22,11 @@ import { CodeEditor } from "./CodeEditor";
 import { AuthEditor } from "./AuthEditor";
 import { AUTH_LABELS } from "../lib/auth";
 import { KeyValueTable } from "./KeyValueTable";
+import { ScriptsSection } from "./ScriptsEditor";
 import { VariablesTable, variableProblems } from "./VariablesTable";
 import { Button, IconButton } from "./ui";
 
-type Section = "params" | "headers" | "auth" | "body" | "vars" | "docs" | "settings";
+type Section = "params" | "headers" | "auth" | "body" | "vars" | "scripts" | "docs" | "settings";
 
 export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Editor }) {
   const update = useEditors((s) => s.update);
@@ -58,6 +59,13 @@ export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Edit
     },
     { id: "body", label: "Body", badge: draft.body.type === "none" ? undefined : BODY_LABELS[draft.body.type] },
     { id: "vars", label: "Vars", badge: draft.variables.length ? String(draft.variables.length) : undefined },
+    {
+      id: "scripts",
+      label: "Scripts",
+      badge: [draft.scripts.preRequest, draft.scripts.postResponse].filter((c) => c.trim()).length
+        ? String([draft.scripts.preRequest, draft.scripts.postResponse].filter((c) => c.trim()).length)
+        : undefined,
+    },
     { id: "docs", label: "Docs", badge: draft.description.trim() ? "•" : undefined },
     { id: "settings", label: "Settings", badge: settingsChanged ? "•" : undefined },
   ];
@@ -121,6 +129,7 @@ export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Edit
           </div>
         )}
         {section === "vars" && <VarsSection editor={editor} onChange={(variables) => set((d) => ({ ...d, variables }))} />}
+        {section === "scripts" && <ScriptsSection scripts={draft.scripts} onChange={(scripts) => set((d) => ({ ...d, scripts }))} />}
         {section === "docs" && (
           <div className="flex h-full flex-col gap-1.5 p-3">
             <label htmlFor={`desc-${tabKey}`} className="font-medium">
@@ -342,15 +351,26 @@ function VarsSection({
   onChange: (variables: RequestDoc["variables"]) => void;
 }) {
   const inScope = editor.inspection?.variables ?? [];
+  const clearRuntime = useApp((s) => s.clearRuntimeVariables);
+  const hasRuntime = inScope.some((v) => v.source.startsWith("Runtime"));
   return (
     <div className="flex flex-col gap-5 p-3">
       <section>
         <h3 className="mb-1 font-medium">Request variables</h3>
-        <p className="mb-2 text-xs text-muted">Override every other level for this request only.</p>
+        <p className="mb-2 text-xs text-muted">
+          Override every level except variables set by scripts, which apply on top for this session.
+        </p>
         <VariablesTable label="Request variables" variables={editor.draft.variables} onChange={onChange} />
       </section>
       <section>
-        <h3 className="mb-1 font-medium">In scope</h3>
+        <div className="mb-1 flex items-center">
+          <h3 className="font-medium">In scope</h3>
+          {hasRuntime && (
+            <Button className="ml-auto h-6 text-xs" onClick={() => void clearRuntime()}>
+              Clear runtime variables
+            </Button>
+          )}
+        </div>
         {inScope.length === 0 ? (
           <p className="text-xs text-muted">No variables are defined for this request yet.</p>
         ) : (
