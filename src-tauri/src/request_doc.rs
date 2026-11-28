@@ -109,7 +109,7 @@ pub struct RequestSettings {
 }
 
 impl RequestSettings {
-    fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         *self == RequestSettings::default()
     }
 }
@@ -172,7 +172,7 @@ fn scripts_from_disk(value: Option<&Value>) -> Scripts {
 }
 
 /// Merges the scripts into the existing `scripts` object (keeping unknown keys).
-fn scripts_to_disk(scripts: &Scripts, existing: Option<&Value>) -> Value {
+pub(crate) fn scripts_to_disk(scripts: &Scripts, existing: Option<&Value>) -> Value {
     let mut m = match existing {
         Some(Value::Object(m)) => m.clone(),
         _ => Map::new(),

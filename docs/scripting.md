@@ -155,6 +155,22 @@ These fail with an error instead of being silently ignored:
 `pm.sendRequest`, `pm.cookies`, `pm.visualizer`,
 `pm.execution.setNextRequest` and `postman.setNextRequest`.
 
+## Bruno compatibility
+
+A `bru` object covers Bruno's variable calls: `bru.getVar`, `setVar`,
+`hasVar`, `deleteVar`, `getEnvVar`, `setEnvVar`, `getCollectionVar`,
+`getFolderVar`, `getRequestVar`, `getGlobalEnvVar`, `setGlobalEnvVar` and
+`interpolate`. As with `pm`, every getter reads all scopes and every setter
+writes runtime variables. `req.setMethod`, `req.getHeaders`, `req.setBody`
+and `res.getHeaders` are also available.
+
+These fail with an error: `bru.getProcessEnv`, `bru.sendRequest`,
+`bru.setNextRequest`, `bru.sleep` and `bru.runner.*`.
+
+When a Bruno collection is imported, `res.body` (Bruno's parsed body) is
+rewritten as `res.getBody()`, and `assert` blocks and `vars:post-response`
+become `test()` and `vars.set()` code in the post-response script.
+
 ## Collection runner
 
 Right-click a collection or folder and choose **Run…** (or use the command
@@ -176,4 +192,5 @@ test fails.
 
 ## Changes
 
-- **Version 1** (M7): first version.
+- **Version 1** (M7): first version. M8 added the `bru` shim and the
+  `req`/`res` accessors listed above (additions only).

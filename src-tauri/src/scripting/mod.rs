@@ -415,6 +415,23 @@ pm.test("iteration", () => { pm.expect(pm.info.iteration).to.equal(1); expect(in
     }
 
     #[test]
+    fn bruno_shim() {
+        let out = run_post(
+            r#"
+bru.setVar("orderId", res.getBody().order_id);
+test("env", () => expect(bru.getEnvVar("token")).to.equal("t0k"));
+test("interpolate", () => expect(bru.interpolate("{{baseUrl}}/x")).to.equal("https://api/x"));
+test("headers", () => expect(res.getHeaders()["content-type"]).to.equal("application/json"));
+test("process env", () => bru.getProcessEnv("HOME"));
+"#,
+        );
+        assert_eq!(out.vars.get("orderId"), Some(&Some("o-1".into())));
+        let results: Vec<_> = out.tests.iter().map(|t| t.passed).collect();
+        assert_eq!(results, [true, true, true, false]);
+        assert!(out.tests[3].error.as_deref().unwrap().contains("no access"));
+    }
+
+    #[test]
     fn errors_are_reported_with_line_numbers() {
         let out = run_post("const a = 1;\nnull.boom();\n");
         assert!(

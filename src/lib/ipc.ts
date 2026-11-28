@@ -30,6 +30,7 @@ import type {
   Workspace,
   WorkspaceDoc,
 } from "./types";
+import type { CollectionPlan, ExportData, PlanEnvironment, TextFile } from "../interop/plan";
 
 /** Normalizes anything thrown by `invoke` into an {@link AppError}. */
 export function toAppError(err: unknown): AppError {
@@ -116,7 +117,23 @@ export const ipc = {
     readRef: (token: string, path: string) => invoke<string>("openapi_read_ref", { token, path }),
     fetch: (url: string) => invoke<string>("openapi_fetch", { url }),
     import: (workspacePath: string, plan: unknown) =>
-      invoke<{ result: ImportResult; workspace: Workspace }>("openapi_import", { workspacePath, plan }),
+      invoke<{ result: ImportResult; workspace: Workspace }>("import_collection", { workspacePath, plan }),
+  },
+  interop: {
+    importCollection: (workspacePath: string, plan: CollectionPlan) =>
+      invoke<{ result: ImportResult; workspace: Workspace }>("import_collection", { workspacePath, plan }),
+    importEnvironments: (workspacePath: string, environments: PlanEnvironment[]) =>
+      invoke<{ paths: string[]; workspace: Workspace }>("import_environments", { workspacePath, environments }),
+    /** Native file dialog in Rust; null if cancelled. */
+    openFile: (title: string, filterName: string, extensions: string[]) =>
+      invoke<{ fileName: string; path: string; text: string } | null>("import_open_file", { title, filterName, extensions }),
+    /** Native folder dialog in Rust; null if cancelled. */
+    openBrunoFolder: () => invoke<{ folderName: string; path: string; files: TextFile[] } | null>("import_open_bruno_folder"),
+    exportData: (workspacePath: string, containerPath: string, includeEnvironments: boolean) =>
+      invoke<ExportData>("export_data", { workspacePath, containerPath, includeEnvironments }),
+    /** Asks for a parent folder and writes the files into a new folder; null if cancelled. */
+    exportFolder: (title: string, folderName: string, files: TextFile[]) =>
+      invoke<string | null>("export_folder", { title, folderName, files }),
   },
   git: {
     overview: (workspacePath: string, allFiles: boolean) => invoke<GitOverview>("git_overview", { workspacePath, allFiles }),

@@ -3,6 +3,7 @@ import { useMemo, type ReactNode } from "react";
 import {
   Code2,
   FileDown,
+  FileUp,
   FileText,
   FolderOpen,
   FolderPlus,
@@ -178,6 +179,25 @@ export function CommandPalette() {
               <Item icon={<FileDown className="size-4" />} onSelect={run(() => actions.setImportOpen(true))}>
                 Import OpenAPI / Swagger…
               </Item>
+              <Item icon={<FileDown className="size-4" />} onSelect={run(() => actions.setInteropImport("postman"))}>
+                Import Postman collection or environment…
+              </Item>
+              <Item icon={<FileDown className="size-4" />} onSelect={run(() => actions.setInteropImport("bruno"))}>
+                Import Bruno collection…
+              </Item>
+              <Item icon={<FileDown className="size-4" />} onSelect={run(() => actions.setInteropImport("curl"))}>
+                Import cURL command…
+              </Item>
+              {workspace.collections.map((c) => (
+                <Item
+                  key={`export ${c.path}`}
+                  value={`export collection ${c.name}`}
+                  icon={<FileUp className="size-4" />}
+                  onSelect={run(() => actions.setExportTarget(c.path))}
+                >
+                  Export collection: {c.name}
+                </Item>
+              ))}
               <Item icon={<Settings2 className="size-4" />} onSelect={run(() => actions.openDoc("workspace", null))}>
                 Workspace settings and variables
               </Item>

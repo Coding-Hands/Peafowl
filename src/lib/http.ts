@@ -1,4 +1,4 @@
-import type { Body, BodyType, KeyValue, RequestDoc, VariableInfo } from "./types";
+import type { Body, BodyType, InheritedHeader, KeyValue, RequestDoc, VariableInfo } from "./types";
 
 export const COMMON_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;
 export const DEFAULT_TIMEOUT_MS = 30_000;
@@ -109,6 +109,16 @@ export function defaultContentType(body: Body): string | null {
 export function hasHeader(headers: KeyValue[], name: string): boolean {
   const lower = name.toLowerCase();
   return headers.some((h) => isEnabled(h) && h.key.trim().toLowerCase() === lower);
+}
+
+/**
+ * The request with the headers it inherits from its collection and folders
+ * added (as sent: the request's own enabled header wins), for code snippets.
+ */
+export function withInheritedHeaders(doc: RequestDoc, inherited: InheritedHeader[] | undefined): RequestDoc {
+  if (!inherited?.length) return doc;
+  const extra = inherited.filter((h) => !hasHeader(doc.headers, h.key)).map((h) => ({ key: h.key, value: h.value }));
+  return extra.length ? { ...doc, headers: [...extra, ...doc.headers] } : doc;
 }
 
 /** Distinct `{{variable}}` names used anywhere in a request. */

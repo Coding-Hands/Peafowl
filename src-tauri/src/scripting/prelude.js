@@ -107,6 +107,13 @@
       request.url = String(u);
     },
     getBody: () => request.body,
+    setMethod: (m) => {
+      request.method = String(m).toUpperCase();
+    },
+    getHeaders: () => globalThis.req.headers,
+    setBody: (v) => {
+      globalThis.req.body = v;
+    },
   };
 
   // --- response ------------------------------------------------------------------------
@@ -133,6 +140,7 @@
       text: () => r.body,
       getHeader: (name) => headers[String(name).toLowerCase()],
       getStatus: () => r.status,
+      getHeaders: () => Object.assign({}, headers),
       getResponseTime: () => r.timeMs,
       // Parsed JSON when possible, else the text (Bruno-style).
       getBody: () => {
@@ -414,6 +422,28 @@
     execution: { setNextRequest: unsupported("pm.execution.setNextRequest") },
   };
   globalThis.postman = { setNextRequest: unsupported("postman.setNextRequest") };
+
+  // --- Bruno compatibility (common subset) ---------------------------------------------
+  // Variables of every kind read all scopes and write runtime variables.
+  globalThis.bru = {
+    getVar: vars.get,
+    setVar: vars.set,
+    hasVar: vars.has,
+    deleteVar: vars.unset,
+    getEnvVar: vars.get,
+    setEnvVar: vars.set,
+    getCollectionVar: vars.get,
+    getFolderVar: vars.get,
+    getRequestVar: vars.get,
+    getGlobalEnvVar: vars.get,
+    setGlobalEnvVar: vars.set,
+    interpolate: vars.replace,
+    getProcessEnv: unsupported("bru.getProcessEnv (scripts have no access to the system)"),
+    setNextRequest: unsupported("bru.setNextRequest"),
+    sendRequest: unsupported("bru.sendRequest (scripts have no network access)"),
+    sleep: unsupported("bru.sleep"),
+    runner: { skipRequest: unsupported("bru.runner.skipRequest"), stopExecution: unsupported("bru.runner.stopExecution") },
+  };
 
   globalThis.__finish = () => {
     if (input.kind === "pre") out.request = request;

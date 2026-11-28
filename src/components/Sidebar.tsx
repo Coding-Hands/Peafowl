@@ -56,12 +56,16 @@ function nodeMenu(node: TreeNode): MenuEntry[] {
     const isRequest = node.kind === "request";
     return [
       ...(isRequest
-        ? [{ label: "Open", onSelect: () => a.openRequest(node.path) }]
+        ? [
+            { label: "Open", onSelect: () => a.openRequest(node.path) },
+            { label: "Copy as cURL", onSelect: () => a.copyAsCurl(node.path) },
+          ]
         : [
             { label: "New request", onSelect: () => a.createItem("request", node.path) },
             { label: "New folder", onSelect: () => a.createItem("folder", node.path) },
             { separator: true as const },
             { label: node.kind === "folder" ? "Run folder…" : "Run collection…", onSelect: () => a.openRunner(node.path) },
+            { label: "Export…", onSelect: () => a.setExportTarget(node.path) },
             { label: "Settings…", onSelect: () => a.openDoc("container", node.path) },
           ]),
       { label: "Rename…", shortcut: "F2", onSelect: () => a.renameItem(node.path) },
@@ -162,7 +166,24 @@ function CollectionTree({ openMenu }: { openMenu: (m: MenuState) => void }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <SectionHeader title="Collections">
-        <IconButton label="Import OpenAPI" onClick={() => useApp.getState().setImportOpen(true)}>
+        <IconButton
+          label="Import"
+          onClick={(e: MouseEvent<HTMLButtonElement>) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            const a = useApp.getState();
+            openMenu({
+              x: r.left,
+              y: r.bottom + 2,
+              label: "Import",
+              entries: [
+                { label: "OpenAPI / Swagger…", onSelect: () => a.setImportOpen(true) },
+                { label: "Postman collection or environment…", onSelect: () => a.setInteropImport("postman") },
+                { label: "Bruno collection…", onSelect: () => a.setInteropImport("bruno") },
+                { label: "cURL command…", onSelect: () => a.setInteropImport("curl") },
+              ],
+            });
+          }}
+        >
           <FileDown className="size-3.5" />
         </IconButton>
         <IconButton label="Workspace settings" onClick={() => openDoc("workspace", null)}>

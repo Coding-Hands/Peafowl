@@ -23,6 +23,8 @@ export interface Editor {
   postScript: ScriptOutcome | null;
   /** The last send skipped scripts because the workspace isn't trusted. */
   scriptsSkipped: boolean;
+  /** Shown after a cURL command was pasted in: what couldn't be imported. */
+  importNotes: string[] | null;
   /** Variables in scope and inherited headers, for display. */
   inspection: RequestInspection | null;
 }
@@ -46,6 +48,9 @@ interface EditorsState {
   remove: (key: string) => void;
   /** Re-keys editors after a file or folder was renamed or moved. */
   remap: (from: string, to: string) => void;
+  /** Replaces the request's method, URL, headers, body, auth and settings (cURL import). */
+  applyImported: (key: string, request: Pick<RequestDoc, "method" | "url" | "headers" | "body" | "auth" | "settings">, notes: string[]) => void;
+  dismissImportNotes: (key: string) => void;
   /** Applies a rename done elsewhere (the tree) without losing other edits. */
   setName: (key: string, name: string) => void;
   reset: () => void;
@@ -73,6 +78,7 @@ const blankEditor = (filePath: string | null): Editor => ({
   preScript: null,
   postScript: null,
   scriptsSkipped: false,
+  importNotes: null,
   inspection: null,
 });
 
@@ -131,7 +137,7 @@ export const useEditors = create<EditorsState>((set, get) => {
       if (!editor || editor.status !== "ready" || editor.inflight) return;
       const requestId = newId();
       const { name, method, url, headers, body, settings, variables, auth, scripts } = editor.draft;
-      patch(key, { inflight: requestId, responseError: null });
+      patch(key, { inflight: requestId, responseError: null, importNotes: null });
       try {
         const out = await ipc.sendRequest(ctx.workspacePath, contextFor(editor, ctx), {
           requestId,
@@ -206,6 +212,18 @@ export const useEditors = create<EditorsState>((set, get) => {
         }
         return { editors };
       }),
+
+    applyImported: (key, r, notes) => {
+      const editor = get().editors[key];
+      if (editor?.status !== "ready") return;
+      patch(key, {
+        draft: { ...editor.draft, method: r.method, url: r.url, headers: r.headers, body: r.body, auth: r.auth, settings: r.settings },
+        importNotes: notes,
+        saveError: null,
+      });
+    },
+
+    dismissImportNotes: (key) => patch(key, { importNotes: null }),
 
     setName: (key, name) => {
       const editor = get().editors[key];

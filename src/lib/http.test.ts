@@ -158,3 +158,22 @@ describe("remapPath", () => {
     expect(remapPath("collections/A/Fx", "collections/A/F", "collections/A/G")).toBe("collections/A/Fx");
   });
 });
+
+describe("withInheritedHeaders", () => {
+  it("adds inherited headers the request doesn't set itself", async () => {
+    const { withInheritedHeaders, emptyRequest } = await import("./http");
+    const doc = { ...emptyRequest(), headers: [{ key: "accept", value: "mine" }, { key: "X-Off", value: "1", enabled: false }] };
+    const out = withInheritedHeaders(doc, [
+      { key: "Accept", value: "theirs", source: "Collection: C" },
+      { key: "X-Off", value: "inherited", source: "Folder: F" },
+      { key: "X-Team", value: "core", source: "Collection: C" },
+    ]);
+    expect(out.headers).toEqual([
+      { key: "X-Off", value: "inherited" },
+      { key: "X-Team", value: "core" },
+      { key: "accept", value: "mine" },
+      { key: "X-Off", value: "1", enabled: false },
+    ]);
+    expect(withInheritedHeaders(doc, undefined)).toBe(doc);
+  });
+});

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { generateSnippet, SNIPPET_LANGUAGES, type SnippetLanguage } from "../lib/snippets";
 import { toAppError } from "../lib/ipc";
+import { withInheritedHeaders } from "../lib/http";
 import { cn } from "../lib/utils";
 import { useApp } from "../store/app";
 import { useEditors } from "../store/editors";
@@ -17,7 +18,8 @@ export function SnippetDialog() {
   const showError = useApp((s) => s.showError);
   const [language, setLanguage] = useState<SnippetLanguage>("curl");
   const [copied, setCopied] = useState(false);
-  const code = draft ? generateSnippet(draft, language, effectiveAuth ?? draft.auth) : "";
+  const inherited = useEditors((s) => (activeTab ? s.editors[activeTab]?.inspection?.inheritedHeaders : undefined));
+  const code = draft ? generateSnippet(withInheritedHeaders(draft, inherited), language, effectiveAuth ?? draft.auth) : "";
 
   return (
     <Modal open={open && !!draft} onClose={() => setOpen(false)} title="Generate code" className="w-[760px]">

@@ -8,6 +8,7 @@ mod fsutil;
 mod git;
 mod git_commands;
 mod http;
+mod interop;
 mod items;
 mod model;
 mod oauth;
@@ -756,16 +757,144 @@ async fn openapi_fetch(url: String) -> AppResult<String> {
     openapi::fetch(&url).await
 }
 
+// --- Import and export ---------------------------------------------------------------
+
+/// Writes an import plan (from OpenAPI, Postman, Bruno or cURL) as a new
+/// collection.
 #[tauri::command]
-async fn openapi_import(
+async fn import_collection(
     secrets: State<'_, Secrets>,
     workspace_path: String,
-    plan: openapi::ImportPlan,
+    plan: interop::ImportPlan,
 ) -> AppResult<serde_json::Value> {
     let secrets = secrets.inner().clone();
     in_workspace(workspace_path, move |w| {
-        let result = openapi::import(w, &plan, &secrets)?;
+        let result = interop::import(w, &plan, &secrets)?;
         Ok(serde_json::json!({ "result": result, "workspace": workspace::load(w)? }))
+    })
+    .await
+}
+
+/// Creates environments from an import (e.g. a Postman environment file).
+#[tauri::command]
+async fn import_environments(
+    secrets: State<'_, Secrets>,
+    workspace_path: String,
+    environments: Vec<interop::PlanEnvironment>,
+) -> AppResult<serde_json::Value> {
+    let secrets = secrets.inner().clone();
+    in_workspace(workspace_path, move |w| {
+        let paths = interop::import_environments(w, &secrets, &environments)?;
+        Ok(serde_json::json!({ "paths": paths, "workspace": workspace::load(w)? }))
+    })
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenedFile {
+    file_name: String,
+    path: String,
+    text: String,
+}
+
+/// Shows a native file dialog and reads the chosen text file. The path is
+/// never supplied by the webview. Returns None if the user cancelled.
+#[tauri::command]
+async fn import_open_file(
+    app: AppHandle,
+    title: String,
+    filter_name: String,
+    extensions: Vec<String>,
+) -> AppResult<Option<OpenedFile>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let exts: Vec<&str> = extensions.iter().map(String::as_str).collect();
+    app.dialog()
+        .file()
+        .set_title(title)
+        .add_filter(filter_name, &exts)
+        .pick_file(move |path| {
+            let _ = tx.send(path);
+        });
+    let Some(path) = rx.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let path = path
+        .into_path()
+        .map_err(|e| AppError::InvalidInput(format!("Unsupported location: {e}")))?;
+    blocking(move || {
+        Ok(Some(OpenedFile {
+            file_name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            text: openapi::read_text(&path)?,
+            path: path.display().to_string(),
+        }))
+    })
+    .await
+}
+
+/// Shows a native folder dialog and reads the Bruno collection in it.
+#[tauri::command]
+async fn import_open_bruno_folder(app: AppHandle) -> AppResult<Option<interop::OpenedFolder>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Choose a Bruno collection folder")
+        .pick_folder(move |path| {
+            let _ = tx.send(path);
+        });
+    let Some(path) = rx.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let path = path
+        .into_path()
+        .map_err(|e| AppError::InvalidInput(format!("Unsupported location: {e}")))?;
+    blocking(move || interop::read_bruno_folder(&path).map(Some)).await
+}
+
+/// A collection or folder (and optionally the environments) for export.
+/// Secret values are never included.
+#[tauri::command]
+async fn export_data(
+    secrets: State<'_, Secrets>,
+    workspace_path: String,
+    container_path: String,
+    include_environments: bool,
+) -> AppResult<interop::ExportData> {
+    let secrets = secrets.inner().clone();
+    in_workspace(workspace_path, move |w| {
+        interop::export_data(w, &secrets, &container_path, include_environments)
+    })
+    .await
+}
+
+/// Asks for a parent folder, then writes the files into a new folder named
+/// `folder_name` inside it. Returns the created folder, or None if cancelled.
+#[tauri::command]
+async fn export_folder(
+    app: AppHandle,
+    title: String,
+    folder_name: String,
+    files: Vec<interop::TextFile>,
+) -> AppResult<Option<String>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title(title)
+        .pick_folder(move |path| {
+            let _ = tx.send(path);
+        });
+    let Some(path) = rx.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let parent = path
+        .into_path()
+        .map_err(|e| AppError::InvalidInput(format!("Unsupported location: {e}")))?;
+    blocking(move || {
+        interop::write_folder_files(&parent, &folder_name, &files)
+            .map(|p| Some(p.display().to_string()))
     })
     .await
 }
@@ -833,7 +962,12 @@ pub fn run() {
             openapi_open_file,
             openapi_read_ref,
             openapi_fetch,
-            openapi_import,
+            import_collection,
+            import_environments,
+            import_open_file,
+            import_open_bruno_folder,
+            export_data,
+            export_folder,
             git_commands::git_overview,
             git_commands::git_init,
             git_commands::git_diff,

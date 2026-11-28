@@ -14,6 +14,7 @@ import {
   variablesIn,
 } from "../lib/http";
 import { pickFile } from "../lib/ipc";
+import { looksLikeCurl, parseCurl } from "../interop/curl";
 import type { Body, BodyType, RequestDoc, RequestExample, RequestSettings } from "../lib/types";
 import { cn, methodClass, shortcutLabel } from "../lib/utils";
 import { selectedEnvironment, useApp } from "../store/app";
@@ -169,6 +170,8 @@ function RequestBar({ tabKey, editor }: { tabKey: string; editor: Editor }) {
   const cancel = useEditors((s) => s.cancel);
   const saveActive = useApp((s) => s.saveActive);
   const setSnippetOpen = useApp((s) => s.setSnippetOpen);
+  const applyImported = useEditors((s) => s.applyImported);
+  const showError = useApp((s) => s.showError);
   const { draft } = editor;
   const sending = editor.inflight !== null;
   const dirty = isDirty(editor);
@@ -197,6 +200,18 @@ function RequestBar({ tabKey, editor }: { tabKey: string; editor: Editor }) {
         placeholder="https://api.example.com/resource"
         spellCheck={false}
         onChange={(e) => update(tabKey, (d) => ({ ...d, url: e.target.value }))}
+        onPaste={(e) => {
+          // Pasting a cURL command fills in the whole request.
+          const text = e.clipboardData.getData("text");
+          if (!looksLikeCurl(text)) return;
+          e.preventDefault();
+          try {
+            const { request, notes } = parseCurl(text);
+            applyImported(tabKey, request, notes);
+          } catch (err) {
+            showError({ kind: "invalidInput", message: err instanceof Error ? err.message : String(err) });
+          }
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
             e.preventDefault();
@@ -255,6 +270,12 @@ function Notices({ editor }: { editor: Editor }) {
   const problem = variableProblems(editor.draft.variables.map((v) => v.name));
   if (problem) messages.push({ tone: "danger", text: `Vars: ${problem}` });
   if (!editor.filePath) messages.push({ tone: "muted", text: "Scratch request: it is not saved to the workspace." });
+  if (editor.importNotes) {
+    messages.push({
+      tone: editor.importNotes.length ? "warn" : "muted",
+      text: `Filled in from a cURL command.${editor.importNotes.length ? ` ${editor.importNotes.join(" ")}` : ""}`,
+    });
+  }
   if (editor.saveError) messages.push({ tone: "danger", text: `Could not save: ${editor.saveError.message}` });
   if (!messages.length) return null;
   return (

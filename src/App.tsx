@@ -5,6 +5,9 @@ import { useCloseGuard, useGlobalShortcuts, useThemeClass } from "./hooks";
 import { CloneDialog } from "./components/CloneDialog";
 import { CloseTabDialog } from "./components/CloseTabDialog";
 import { ImportDialog } from "./components/ImportDialog";
+import { InteropImportDialog } from "./components/InteropImportDialog";
+import { CurlImportDialog } from "./components/CurlImportDialog";
+import { ExportDialog } from "./components/ExportDialog";
 import { MoveDialog } from "./components/MoveDialog";
 import { NamePromptDialog } from "./components/NamePromptDialog";
 import { Sidebar } from "./components/Sidebar";
@@ -49,6 +52,9 @@ export default function App() {
       <MoveDialog />
       <CloneDialogHost />
       <ImportDialog />
+      <InteropImportDialog />
+      <CurlImportDialog />
+      <ExportDialog />
     </div>
   );
 }

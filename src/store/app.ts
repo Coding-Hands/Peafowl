@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { confirmDialog, ipc, pickFolder, toAppError } from "../lib/ipc";
-import { isUnder, remapPath } from "../lib/http";
+import { isUnder, remapPath, withInheritedHeaders } from "../lib/http";
 import type {
   AppError,
   EnvSummary,
@@ -8,6 +8,7 @@ import type {
   NewItemKind,
   PanelLayout,
   RecentWorkspace,
+  RequestDoc,
   Settings,
   Theme,
   TreeNode,
@@ -15,6 +16,7 @@ import type {
   WorkspaceWarning,
 } from "../lib/types";
 import { ancestorPaths, baseName, findNode } from "../lib/utils";
+import { toCurl } from "../lib/snippets";
 import { docKey, isDocDirty, useDocs, type DocKind } from "./docs";
 import { dirtyKeys, isDirty, useEditors } from "./editors";
 import { useRunner } from "./runner";
@@ -31,6 +33,8 @@ export interface Tab {
   /** File, container or environment path; null for scratch and workspace tabs. */
   path: string | null;
 }
+
+export type InteropSource = "postman" | "bruno" | "curl";
 
 /** A folder the user chose that is not yet a workspace. */
 export interface PendingInit {
@@ -68,6 +72,10 @@ interface AppState {
   snippetOpen: boolean;
   cloneOpen: boolean;
   importOpen: boolean;
+  /** Postman/Bruno/cURL import dialog. */
+  interopImport: InteropSource | null;
+  /** Collection or folder being exported. */
+  exportTarget: string | null;
   namePrompt: NamePrompt | null;
   /** Item being moved with the "Move to…" dialog. */
   moving: string | null;
@@ -126,6 +134,14 @@ interface AppState {
   setSnippetOpen: (open: boolean) => void;
   setCloneOpen: (open: boolean) => void;
   setImportOpen: (open: boolean) => void;
+  setInteropImport: (source: InteropSource | null) => void;
+  setExportTarget: (path: string | null) => void;
+  /** Opens a new scratch request filled in from an import. */
+  newScratchFrom: (doc: Partial<RequestDoc>) => void;
+  /** Shows a reloaded workspace (after an import) and refreshes editors' context. */
+  applyWorkspace: (workspace: Workspace) => void;
+  /** Copies a request as a cURL command (with its effective auth). */
+  copyAsCurl: (path: string) => Promise<void>;
   /** Shows a newly imported collection: refreshes the tree and expands it. */
   showImported: (workspace: Workspace, collectionPath: string) => void;
   dismissError: () => void;
@@ -270,6 +286,8 @@ export const useApp = create<AppState>((set, get) => {
     snippetOpen: false,
     cloneOpen: false,
     importOpen: false,
+    interopImport: null,
+    exportTarget: null,
     namePrompt: null,
 
     loadSettings: () =>
@@ -641,6 +659,33 @@ export const useApp = create<AppState>((set, get) => {
     setSnippetOpen: (snippetOpen) => set({ snippetOpen }),
     setCloneOpen: (cloneOpen) => set({ cloneOpen }),
     setImportOpen: (importOpen) => set({ importOpen }),
+    setInteropImport: (interopImport) => set({ interopImport }),
+    setExportTarget: (exportTarget) => set({ exportTarget }),
+
+    newScratchFrom: (doc) => {
+      get().newScratchRequest();
+      const key = get().activeTab;
+      if (key) useEditors.getState().update(key, (d) => ({ ...d, ...doc }));
+    },
+
+    applyWorkspace: (workspace) => {
+      set({ workspace });
+      bump();
+    },
+
+    copyAsCurl: (path) =>
+      run(async () => {
+        const workspace = ws();
+        const editor = useEditors.getState().editors[path];
+        const doc = editor?.status === "ready" ? editor.draft : await ipc.readRequest(workspace.path, path);
+        const inspection = await ipc.inspectRequest(
+          workspace.path,
+          { requestPath: path, environmentPath: selectedEnvironment(get())?.path ?? null },
+          doc.variables,
+          doc.auth,
+        );
+        await navigator.clipboard.writeText(toCurl(withInheritedHeaders(doc, inspection.inheritedHeaders), inspection.auth.effective.auth));
+      }),
     showImported: (workspace, collectionPath) => {
       set((s) => ({ workspace, expanded: { ...s.expanded, [collectionPath]: true } }));
       bump();

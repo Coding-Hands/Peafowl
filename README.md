@@ -4,7 +4,7 @@ An open-source, local-first desktop API client. Collections are plain files
 designed to live in Git, so teams collaborate with the Git hosting they
 already use. No account, server or subscription is required.
 
-> **Status:** early development, milestone M7 (scripting and collection runner). The product and technical plan is in
+> **Status:** early development, milestone M8 (Postman, Bruno and cURL import and export). The product and technical plan is in
 > [api_client_product_technical_plan.md](api_client_product_technical_plan.md).
 > "CHAPI Client" is a working name.
 
@@ -158,6 +158,21 @@ already use. No account, server or subscription is required.
   iterations or one per row of a CSV or JSON data file, optional delay,
   stop on first failure, live results, and JSON or JUnit XML reports.
 
+**Postman, Bruno and cURL (M8)**
+
+- Import Postman Collection v2.0/v2.1 files and Postman environment files,
+  Bruno collection folders, and cURL commands (bash, Windows cmd or
+  PowerShell; paste one straight into a URL field to fill in the request).
+- Export a collection or folder as a Postman v2.1 collection or a Bruno
+  collection folder, optionally with environments (never secret values).
+  Copy any request as cURL from the tree.
+- Nested folders, headers, path variables, bodies, auth, variables, scripts
+  and environments carry over. Bruno assertions become tests.
+- Every import and export lists what couldn't be carried over. Imported
+  scripts don't run unless the workspace is trusted, and in a trusted
+  workspace they're only imported if you choose to.
+- Details: [docs/import-export.md](docs/import-export.md).
+
 **Not yet:** resolving merge conflicts inside the app (planned for the
 release candidate; use your editor for now), managing remotes, SSH key
 passphrase prompts (use ssh-agent), OAuth device-code and password grants,
@@ -244,12 +259,14 @@ Build a debug binary without installers: `pnpm tauri build --debug --no-bundle`.
 | `src-tauri/src/git.rs` | Git CLI runner, status parsing and operations |
 | `src-tauri/src/git_commands.rs` | Git commands for the UI, askpass helper |
 | `src-tauri/src/secret_scan.rs` | Pre-commit secret scan |
-| `src-tauri/src/openapi.rs` | Spec file and URL access for import, writing the imported collection |
+| `src-tauri/src/openapi.rs` | Spec file and URL access for OpenAPI import |
 | `src/openapi/` | OpenAPI loading, conversion and sample generation (runs in a Web Worker) |
 | `src-tauri/src/scripting/` | Script sandbox (QuickJS) and the script API prelude |
 | `src-tauri/src/exec.rs` | Runs a request end to end: variables, scripts, auth, HTTP; runtime variables |
 | `src-tauri/src/runner.rs` | Collection runner, data files |
 | `src/lib/reports.ts` | JSON and JUnit XML run reports |
+| `src/interop/` | Postman, Bruno and cURL conversion |
+| `src-tauri/src/interop.rs` | Writing imports as collections, reading collections for export, Bruno folder I/O |
 | `src-tauri/src/context.rs` | Variable scopes and inherited headers for a request |
 | `src-tauri/src/env.rs` | Environments, local overrides and secret handling |
 | `src-tauri/src/secrets.rs` | OS credential store with session-only fallback |
@@ -265,8 +282,9 @@ Build a debug binary without installers: `pnpm tauri build --debug --no-bundle`.
 - The frontend has no direct filesystem or network access. File reads and
   writes and HTTP requests go through the Rust commands. Request files can
   only be read or written inside the workspace's `collections/` folder, and
-  response bodies and reports are saved only to a location picked in the
-  native dialog.
+  response bodies, reports and exports are saved only to a location picked
+  in the native dialog. Files written by an export can't escape the folder
+  it creates.
 - Scripts run in Rust-hosted QuickJS sandboxes with no host APIs added, and
   only in workspaces the user has trusted on this computer.
 - Plugin permissions granted to the UI: the native open dialog, the native
