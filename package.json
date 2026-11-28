@@ -2,6 +2,14 @@
   "name": "peafowl",
   "private": true,
   "version": "0.1.0",
+  "description": "Open-source, local-first API client that keeps your collections in Git",
+  "license": "MIT",
+  "homepage": "https://peafowl.dev",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/peafowl-dev/peafowl.git"
+  },
+  "bugs": "https://github.com/peafowl-dev/peafowl/issues",
   "type": "module",
   "scripts": {
     "dev": "vite",

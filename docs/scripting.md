@@ -192,5 +192,5 @@ test fails.
 
 ## Changes
 
-- **Version 1** (M7): first version. M8 added the `bru` shim and the
-  `req`/`res` accessors listed above (additions only).
+- **Version 1**: first version. The `bru` shim and the `req`/`res`
+  accessors listed above were added later without breaking changes.

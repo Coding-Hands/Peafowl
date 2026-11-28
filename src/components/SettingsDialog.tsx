@@ -1,3 +1,4 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { useEffect, useState, type FormEvent } from "react";
 import { Monitor, Moon, Sun, Trash2 } from "lucide-react";
 import { selectGitHosts, useApp } from "../store/app";
@@ -48,8 +49,20 @@ export function SettingsDialog() {
       <p className="mt-4 text-xs text-muted">
         Settings are stored on this computer only and are never written to a workspace.
       </p>
+      <AppVersion />
     </Modal>
   );
+}
+
+/** The installed version, for bug reports. */
+function AppVersion() {
+  const [version, setVersion] = useState<string | null>(null);
+  useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return; // tests and plain browsers
+    getVersion().then(setVersion, () => setVersion(null));
+  }, []);
+  if (!version) return null;
+  return <p className="mt-1 text-xs text-muted">Peafowl {version}</p>;
 }
 
 /** Update checks (plan §14.1): on by default, never installs without asking. */

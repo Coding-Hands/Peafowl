@@ -1,9 +1,8 @@
 //! `{{variable}}` substitution (plan §6.4).
 //!
 //! Scopes are passed lowest precedence first; a later scope overrides an
-//! earlier one. M2 sends no scopes (environments arrive in M3), so any
-//! `{{name}}` in a request is reported as unresolved instead of being sent
-//! literally.
+//! earlier one. A `{{name}}` that no scope defines is reported as unresolved
+//! instead of being sent literally.
 
 use std::collections::{BTreeSet, HashMap};
 

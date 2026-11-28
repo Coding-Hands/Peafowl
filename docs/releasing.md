@@ -17,14 +17,19 @@ Rust dependencies and a licence list for the npm dependencies.
 
 ## Before the first public release
 
-- [ ] **Choose a licence** and add `LICENSE` (the repository has none yet).
-      Then add `"license"` to `src-tauri/Cargo.toml` and `package.json`.
 - [ ] Check that "Peafowl" is available as a trademark for software
-      (plan §14; e.g. USPTO and EUIPO, classes 9 and 42), and register
+      ([plan §14](design/plan.md#14-licensing-and-distribution); e.g. USPTO and EUIPO, classes 9 and 42), and register
       `peafowl.dev` and the GitHub organisation.
 - [ ] Set up the secrets below. Without them the workflow still builds, but
       installers are unsigned and the app can't update itself.
 - [ ] Review third-party notices from the SBOM and licence list.
+- [ ] Links assume the repository is `github.com/peafowl-dev/peafowl`
+      (README, SECURITY.md, CHANGELOG.md, issue templates, `package.json`,
+      `src-tauri/Cargo.toml`). Search for `peafowl-dev/peafowl` and update
+      them if it lives elsewhere.
+- [ ] Set up the `conduct@peafowl.dev` address named in CODE_OF_CONDUCT.md.
+- [ ] In the repository settings, enable private vulnerability reporting
+      (SECURITY.md relies on it) and Dependabot alerts.
 
 ## One-time setup
 
@@ -84,7 +89,9 @@ Unsigned Windows installers trigger SmartScreen warnings.
    This updates `package.json`, `src-tauri/tauri.conf.json`,
    `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock`.
    `node scripts/version.mjs --check` (also run in CI) verifies they agree.
-2. Update `CHANGELOG.md`, commit, and push.
+2. In `CHANGELOG.md`, move the "Unreleased" entries under a heading for
+   the new version (for example `## [0.2.0] - 2027-01-15`), then commit
+   and push.
 3. Tag and push the tag:
    ```sh
    git tag v0.2.0

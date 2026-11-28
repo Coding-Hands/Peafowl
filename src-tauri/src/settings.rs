@@ -1,7 +1,7 @@
 //! Application preferences, stored as local JSON in the app config directory.
 //!
 //! Plan §5.1: preferences, window layout and recent workspaces are local-only
-//! and never tracked in Git. SQLite is reserved for request history (M2+).
+//! and never tracked in Git.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

@@ -1,8 +1,13 @@
 [package]
 name = "peafowl"
 version = "0.1.0"
-description = "Open-source, Git-powered API client"
+description = "Open-source, local-first API client that keeps your collections in Git"
+authors = ["Peafowl contributors"]
+license = "MIT"
+homepage = "https://peafowl.dev"
+repository = "https://github.com/peafowl-dev/peafowl"
 edition = "2024"
+publish = false
 
 [lib]
 # The `_lib` suffix may seem redundant but it is necessary

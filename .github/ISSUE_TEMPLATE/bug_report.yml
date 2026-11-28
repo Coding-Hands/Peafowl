@@ -1,0 +1,57 @@
+name: Bug report
+description: Something doesn't work as expected.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Please search existing issues first.
+        **Don't include secrets** (tokens, passwords, private URLs) in requests, responses or screenshots.
+        Security vulnerabilities should be reported privately: see SECURITY.md.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: A minimal request, collection file or OpenAPI snippet helps a lot.
+      placeholder: |
+        1. Open a workspace…
+        2. Send a request to…
+        3. See…
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Peafowl version
+      description: Shown at the bottom of Settings.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: OS version and install type
+      placeholder: "Windows 11 (NSIS installer), macOS 15, Ubuntu 24.04 (AppImage)…"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Crash report or logs
+      description: If the app crashed, attach the newest file from Settings → Open crash reports folder.
+      render: text

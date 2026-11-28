@@ -1,6 +1,6 @@
 # Import and export
 
-Formats (plan §6.7):
+Formats:
 
 | Format | Import | Export |
 | --- | --- | --- |

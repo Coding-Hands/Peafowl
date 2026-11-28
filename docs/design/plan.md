@@ -1,5 +1,10 @@
 # Open-Source, Git-Powered API Client
 
+> This is the original product and technical plan that Peafowl was built
+> from (the product was then called "CHAPI Client"). It is kept for
+> context; where it differs from the app, the
+> [documentation](../README.md) describes how Peafowl actually works.
+
 ## Product and Technical Implementation Plan
 
 **Document status:** Proposed\

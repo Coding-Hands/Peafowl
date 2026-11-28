@@ -322,7 +322,7 @@ describe("tabs", () => {
   });
 });
 
-describe("M3: environments, tree operations and docs", () => {
+describe("environments, tree operations and docs", () => {
   it("sends with the selected environment", async () => {
     await openOne();
     useApp.setState({ settings: { ...settings, selectedEnvironments: { "/ws": "environments/Dev.json" }, gitHosts: [], trustedWorkspaces: [], skipUpdateChecks: true } });
