@@ -559,7 +559,11 @@ mod tests {
         let create = &orders.children[1];
         assert_eq!(create.kind, NodeKind::Request);
         assert_eq!(create.method.as_deref(), Some("POST"));
-        let examples: Vec<_> = create.examples.iter().map(|e| (e.name.as_str(), e.status)).collect();
+        let examples: Vec<_> = create
+            .examples
+            .iter()
+            .map(|e| (e.name.as_str(), e.status))
+            .collect();
         assert_eq!(examples, [("Created", Some(201)), ("Example", None)]);
         assert_eq!(create.path, "collections/Orders/CreateOrder.request.json");
 

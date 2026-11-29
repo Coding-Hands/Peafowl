@@ -17,6 +17,12 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
+    # Windows otherwise runs steps in PowerShell, which only reports the last
+    # command's exit code, so a failing fmt, clippy or typecheck went unnoticed.
+    # Bash runs with -e on every OS.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 

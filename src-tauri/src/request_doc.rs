@@ -383,7 +383,10 @@ pub fn examples_to_raw(
             entries.push(("url".into(), s(url)));
         }
         if let Some(headers) = &ex.headers {
-            entries.push(("headers".into(), key_values_to_raw(headers, old_field("headers"))?));
+            entries.push((
+                "headers".into(),
+                key_values_to_raw(headers, old_field("headers"))?,
+            ));
         }
         match body_to_raw(&ex.body, old_field("body"))? {
             Some(body) => entries.push(("body".into(), body)),
@@ -392,7 +395,10 @@ pub fn examples_to_raw(
             None => {}
         }
         if let Some(r) = &ex.response {
-            entries.push(("response".into(), response_to_raw(r, old_field("response"))?));
+            entries.push((
+                "response".into(),
+                response_to_raw(r, old_field("response"))?,
+            ));
         }
         parts.push(rawjson::merge_unknown(
             entries,
@@ -429,7 +435,10 @@ fn response_to_raw(r: &ExampleResponse, existing: Option<&RawValue>) -> AppResul
         ));
     }
     if !r.headers.is_empty() {
-        entries.push(("headers".into(), key_values_to_raw(&r.headers, old_field("headers"))?));
+        entries.push((
+            "headers".into(),
+            key_values_to_raw(&r.headers, old_field("headers"))?,
+        ));
     }
     if let Some(body) = body_to_raw(&r.body, old_field("body"))? {
         entries.push(("body".into(), body));
@@ -458,7 +467,11 @@ fn examples_from_disk(
         .filter_map(|(i, v)| v.as_object().map(|m| (i, m)))
         .map(|(i, m)| {
             let raw_entries = raw_items.get(i).and_then(|r| rawjson::entries(r));
-            let raw_of = |key: &str| raw_entries.as_ref().and_then(|e| e.get(key).map(|b| b.to_owned()));
+            let raw_of = |key: &str| {
+                raw_entries
+                    .as_ref()
+                    .and_then(|e| e.get(key).map(|b| b.to_owned()))
+            };
             let response = match m.get("response") {
                 Some(Value::Object(r)) => {
                     let raw_response = raw_of("response");
@@ -1304,7 +1317,9 @@ mod tests {
         let r = ex.response.as_ref().unwrap();
         assert_eq!((r.status, r.status_text.as_str()), (201, "Created"));
         assert_eq!(r.headers[0].value, "application/json");
-        let Body::Json { text } = &r.body else { panic!() };
+        let Body::Json { text } = &r.body else {
+            panic!()
+        };
         assert!(text.contains("98765432109876543210"));
         let other = &doc.examples[1];
         assert_eq!((other.method.clone(), other.headers.clone()), (None, None));
@@ -1339,7 +1354,10 @@ mod tests {
         assert_eq!(v["examples"][0]["response"]["x-timing"], 12);
         assert_eq!(v["examples"][0]["response"]["body"]["content"], "bad");
         assert_eq!(v["examples"][0]["headers"][0]["x-h"], true);
-        assert_eq!(v["examples"][2], serde_json::json!({ "name": "New", "response": { "status": 204 } }));
+        assert_eq!(
+            v["examples"][2],
+            serde_json::json!({ "name": "New", "response": { "status": 204 } })
+        );
         assert_eq!(read(dir.path(), &rel).unwrap().examples, doc.examples);
     }
 }
