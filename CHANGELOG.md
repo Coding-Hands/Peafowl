@@ -7,7 +7,7 @@ notes of the GitHub release, so paste each entry there too.
 
 ## [Unreleased]
 
-First public release candidate (0.1.0).
+First public beta (0.1.0).
 
 ### Added
 
@@ -48,5 +48,8 @@ First public release candidate (0.1.0).
 - A compact title bar with workspace switcher, search, Git and environment
   controls; light, dark and system themes; command palette and keyboard
   shortcuts.
+- A **Beta** badge in the title bar, on the welcome screen and next to the
+  version in Settings, and a **Report an issue** button in Settings that
+  opens the GitHub issue tracker.
 [PublicPlannedRepo]: https://github.com/peafowl-dev/peafowl/commits/main
 [Unreleased]: https://github.com/Coding-Hands/Peafowl/commits/main

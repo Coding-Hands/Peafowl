@@ -1,7 +1,7 @@
 import { FolderOpen, FolderPlus, GitBranch, X } from "lucide-react";
 import { selectRecent, useApp } from "../store/app";
 import { shortcutLabel } from "../lib/utils";
-import { Button, IconButton, Kbd } from "./ui";
+import { Button, IconButton, Kbd, StageBadge } from "./ui";
 import logoUrl from "../../assets/brand/peafowl.svg";
 
 /** Shown when no workspace is open: open, create, or pick a recent workspace. */
@@ -19,6 +19,7 @@ export function WelcomeScreen() {
         <div className="flex items-center gap-3">
           <img src={logoUrl} alt="" className="size-12" />
           <h1 className="text-2xl font-semibold tracking-tight">Peafowl</h1>
+          <StageBadge className="px-2 text-[11px] leading-5" />
         </div>
         <p className="mt-1 text-muted">
           A local-first API client. Workspaces are plain folders you can keep in Git.

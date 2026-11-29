@@ -187,6 +187,8 @@ export const ipc = {
     info: () => invoke<{ count: number; dir: string }>("crash_reports_info"),
     open: () => invoke<void>("open_crash_reports"),
   },
+  /** Opens the project's new-issue page in the default browser. */
+  openIssueTracker: () => invoke<void>("open_issue_tracker"),
   /** Shows a native save dialog; resolves to the saved path or null if cancelled. */
   saveResponseBody: (responseId: string) =>
     invoke<string | null>("save_response_body", { responseId }),

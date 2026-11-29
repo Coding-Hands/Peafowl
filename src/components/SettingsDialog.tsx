@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Monitor, Moon, Sun, Trash2 } from "lucide-react";
 import { selectGitHosts, useApp } from "../store/app";
 import { ipc, toAppError } from "../lib/ipc";
+import { releaseStageLabel } from "../lib/release";
 import type { Theme } from "../lib/types";
 import { cn } from "../lib/utils";
 import { Button, IconButton, Modal } from "./ui";
@@ -62,7 +63,13 @@ function AppVersion() {
     getVersion().then(setVersion, () => setVersion(null));
   }, []);
   if (!version) return null;
-  return <p className="mt-1 text-xs text-muted">Peafowl {version}</p>;
+  const stage = releaseStageLabel();
+  return (
+    <p className="mt-1 text-xs text-muted">
+      Peafowl {version}
+      {stage && ` (${stage})`}
+    </p>
+  );
 }
 
 /** Update checks (plan §14.1): on by default, never installs without asking. */
@@ -119,18 +126,32 @@ function CrashReports() {
         If the app crashes, a report is saved on this computer ({info ? `${info.count} saved` : "none yet"}). Nothing is sent anywhere; you can
         attach a report to an issue if you choose. Reports contain no request data.
       </p>
-      <Button
-        className="mt-2 h-7 text-xs"
-        onClick={async () => {
-          try {
-            await ipc.crashReports.open();
-          } catch (err) {
-            showError(toAppError(err));
-          }
-        }}
-      >
-        Open crash reports folder
-      </Button>
+      <div className="mt-2 flex gap-2">
+        <Button
+          className="h-7 text-xs"
+          onClick={async () => {
+            try {
+              await ipc.crashReports.open();
+            } catch (err) {
+              showError(toAppError(err));
+            }
+          }}
+        >
+          Open crash reports folder
+        </Button>
+        <Button
+          className="h-7 text-xs"
+          onClick={async () => {
+            try {
+              await ipc.openIssueTracker();
+            } catch (err) {
+              showError(toAppError(err));
+            }
+          }}
+        >
+          Report an issue
+        </Button>
+      </div>
     </section>
   );
 }

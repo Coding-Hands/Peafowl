@@ -5,7 +5,7 @@ import { useGit } from "../store/git";
 import { selectRecent, selectedEnvironment, selectEnvironments, useApp } from "../store/app";
 import { cn, isMac, shortcutLabel } from "../lib/utils";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
-import { IconButton, Kbd } from "./ui";
+import { IconButton, Kbd, StageBadge } from "./ui";
 import markUrl from "../../assets/brand/peafowl-mark.svg";
 
 /**
@@ -34,6 +34,7 @@ export function TopBar() {
     >
       <div data-tauri-drag-region className={cn("flex h-full min-w-0 flex-1 basis-0 items-center gap-1", mac && native ? "pl-20" : "pl-3")}>
         {!(mac && native) && <AppMark />}
+        <StageBadge className="mr-1" />
         {workspace ? (
           <WorkspaceMenu />
         ) : (

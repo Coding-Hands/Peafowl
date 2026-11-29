@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { X } from "lucide-react";
+import { releaseStageLabel } from "../lib/release";
 import { cn } from "../lib/utils";
 
 type ButtonVariant = "primary" | "secondary" | "ghost";
@@ -49,6 +50,23 @@ export function Kbd({ children }: { children: ReactNode }) {
     <kbd className="rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px] text-muted">
       {children}
     </kbd>
+  );
+}
+
+/** The release-stage badge ("Beta"); renders nothing once the stage is null. */
+export function StageBadge({ className }: { className?: string }) {
+  const label = releaseStageLabel();
+  if (!label) return null;
+  return (
+    <span
+      title={`Peafowl is in ${label.toLowerCase()}: things may change before 1.0`}
+      className={cn(
+        "inline-flex shrink-0 items-center rounded-full border border-accent/40 bg-accent/10 px-1.5 text-[10px] leading-4 font-semibold tracking-wide text-accent uppercase",
+        className,
+      )}
+    >
+      {label}
+    </span>
   );
 }
 

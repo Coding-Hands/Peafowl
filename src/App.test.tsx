@@ -66,6 +66,8 @@ describe("App", () => {
     });
     expect(screen.getByRole("button", { name: "Open workspace" })).toBeInTheDocument();
     expect(screen.getByText("Orders API")).toBeInTheDocument();
+    // Title bar and welcome heading both carry the release-stage badge.
+    expect(screen.getAllByText("Beta")).toHaveLength(2);
   });
 
   it("focuses the name field when a name prompt opens", async () => {

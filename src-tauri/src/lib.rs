@@ -1047,6 +1047,17 @@ fn open_crash_reports(app: AppHandle) -> AppResult<()> {
         .map_err(|e| AppError::InvalidInput(format!("Could not open the folder: {e}")))
 }
 
+/// Where "Report an issue" leads: the repository's new-issue page. The URL
+/// is fixed here, not passed in, so the interface can't open arbitrary links.
+const ISSUES_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues/new/choose");
+
+/// Opens the project's issue tracker in the default browser.
+#[tauri::command]
+fn open_issue_tracker() -> AppResult<()> {
+    tauri_plugin_opener::open_url(ISSUES_URL, None::<&str>)
+        .map_err(|e| AppError::InvalidInput(format!("Could not open the browser: {e}")))
+}
+
 /// When Git launches this executable as its askpass helper, answers the
 /// credential prompt and returns the process exit code.
 pub fn askpass_main() -> Option<i32> {
@@ -1165,6 +1176,7 @@ pub fn run() {
             install_update,
             crash_reports_info,
             open_crash_reports,
+            open_issue_tracker,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
