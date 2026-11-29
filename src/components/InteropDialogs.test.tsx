@@ -134,7 +134,7 @@ describe("CurlImportDialog", () => {
     const draft = useEditors.getState().editors[key].draft;
     expect(draft.method).toBe("DELETE");
     expect(draft.url).toBe("https://api.test/items/1");
-    expect(draft.name).toBe("DELETE /items/1");
+    expect(draft.name).toBe("/items/1");
   });
 
   it("reports commands it can't read", () => {

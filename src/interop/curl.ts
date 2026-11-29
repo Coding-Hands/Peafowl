@@ -275,9 +275,9 @@ function headerValue(headers: KeyValue[], name: string): string | null {
   return h ? h.value : null;
 }
 
-function requestName(method: string, url: string): string {
-  const path = url.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, "").split(/[?#]/)[0] || "/";
-  return `${method} ${path}`.slice(0, 80);
+/** The URL's path: the tree already shows the method next to the name. */
+function requestName(url: string): string {
+  return (url.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, "").split(/[?#]/)[0] || "/").slice(0, 80);
 }
 
 export function parseCurl(command: string): CurlResult {
@@ -539,7 +539,7 @@ export function parseCurl(command: string): CurlResult {
   r.url = url;
   r.headers = headers;
   r.body = body;
-  r.name = requestName(method, url);
+  r.name = requestName(url);
   r.source = { format: "curl" };
   return { request: r, notes };
 }

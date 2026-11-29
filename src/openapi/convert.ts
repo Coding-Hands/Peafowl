@@ -427,7 +427,8 @@ export function convert(doc: Obj, options: ConvertOptions): ConvertResult {
       if (str(op.operationId)) lines.push(`Operation ID: \`${str(op.operationId)}\``);
 
       const request: PlanRequest = {
-        name: (str(op.summary) || str(op.operationId) || `${method.toUpperCase()} ${path}`).slice(0, 120),
+        // Without a summary or ID, the path (the tree shows the method beside it).
+        name: (str(op.summary) || str(op.operationId) || path).slice(0, 120),
         description: lines.join("\n\n"),
         method: method.toUpperCase(),
         url,

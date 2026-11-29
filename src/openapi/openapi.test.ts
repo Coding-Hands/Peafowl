@@ -114,7 +114,7 @@ describe("convert", () => {
     expect(plan.name).toBe("Orders API");
     expect(plan.folders.map((f) => f.name)).toEqual(["Orders"]); // empty tags are skipped
     expect(orders.description).toBe("Manage orders");
-    expect(plan.requests.map((r) => r.name)).toEqual(["GET /health"]);
+    expect(plan.requests.map((r) => r.name)).toEqual(["/health"]);
     expect(summary).toMatchObject({ operations: 5, servers: ["https://api.example.com/v1", "https://staging.example.com/v1"] });
   });
 

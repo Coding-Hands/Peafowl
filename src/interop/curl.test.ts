@@ -26,7 +26,7 @@ describe("parseCurl", () => {
     );
     expect(r.method).toBe("POST");
     expect(r.url).toBe("https://api.example.com/v1/orders?page=2");
-    expect(r.name).toBe("POST /v1/orders");
+    expect(r.name).toBe("/v1/orders");
     expect(r.body).toEqual({ type: "json", text: '{"qty":2,"sku":"X-1"}' });
     // The app sets Content-Type for JSON bodies itself.
     expect(r.headers).toEqual([
