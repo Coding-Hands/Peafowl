@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { FolderOpen, GitBranch, RefreshCw, Search, Settings, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, FolderOpen, GitBranch, RefreshCw, Search, Settings, SlidersHorizontal } from "lucide-react";
 import { useGit } from "../store/git";
-import { selectedEnvironment, selectEnvironments, useApp } from "../store/app";
+import { selectRecent, selectedEnvironment, selectEnvironments, useApp } from "../store/app";
 import { cn, isMac, shortcutLabel } from "../lib/utils";
+import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { IconButton, Kbd } from "./ui";
 import markUrl from "../../assets/brand/peafowl-mark.svg";
 
@@ -33,15 +34,19 @@ export function TopBar() {
     >
       <div data-tauri-drag-region className={cn("flex h-full min-w-0 flex-1 basis-0 items-center gap-1", mac && native ? "pl-20" : "pl-3")}>
         {!(mac && native) && <AppMark />}
-        <button
-          type="button"
-          onClick={openWorkspaceWithPicker}
-          title={workspace?.path ?? "Open a workspace"}
-          className="flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 hover:bg-hover"
-        >
-          <FolderOpen className="size-4 shrink-0 text-muted" />
-          <span className="truncate font-medium">{workspace?.name ?? "No workspace"}</span>
-        </button>
+        {workspace ? (
+          <WorkspaceMenu />
+        ) : (
+          <button
+            type="button"
+            onClick={openWorkspaceWithPicker}
+            title="Open a workspace"
+            className="flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 hover:bg-hover"
+          >
+            <FolderOpen className="size-4 shrink-0 text-muted" />
+            <span className="truncate font-medium">No workspace</span>
+          </button>
+        )}
       </div>
 
       <button
@@ -72,6 +77,50 @@ export function TopBar() {
         {native && !mac && <WindowControls />}
       </div>
     </header>
+  );
+}
+
+/**
+ * The open workspace's name. Opens a menu to switch to a recent workspace,
+ * open, create or clone one, or close it and go back to the start screen.
+ */
+function WorkspaceMenu() {
+  const workspace = useApp((s) => s.workspace);
+  const recent = useApp(selectRecent);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  if (!workspace) return null;
+
+  const a = useApp.getState();
+  const others = recent.filter((r) => r.path !== workspace.path).slice(0, 5);
+  const entries: MenuEntry[] = [
+    ...others.map((r) => ({ label: r.name, onSelect: () => void a.openWorkspaceAt(r.path) })),
+    ...(others.length ? [{ separator: true as const }] : []),
+    { label: "Open workspace…", onSelect: () => void a.openWorkspaceWithPicker() },
+    { label: "New workspace…", onSelect: () => void a.createWorkspaceWithPicker() },
+    { label: "Clone repository…", onSelect: () => a.setCloneOpen(true) },
+    { separator: true },
+    { label: "Close workspace", onSelect: () => void a.closeWorkspace() },
+  ];
+
+  return (
+    <>
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={!!menu}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          setMenu({ x: r.left, y: r.bottom + 2 });
+        }}
+        title={workspace.path}
+        className="flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 hover:bg-hover"
+      >
+        <FolderOpen className="size-4 shrink-0 text-muted" />
+        <span className="truncate font-medium">{workspace.name}</span>
+        <ChevronDown className="size-3.5 shrink-0 text-muted" />
+      </button>
+      {menu && <ContextMenu {...menu} entries={entries} label="Workspace" onClose={() => setMenu(null)} />}
+    </>
   );
 }
 

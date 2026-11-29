@@ -7,6 +7,9 @@ workspace, see the [workspace format](workspace-format.md).
 
 - Open a workspace folder, or initialize a new one (`api-client.json`,
   `collections/`, `environments/`, `.gitignore` entry for `*.local.json`).
+- The workspace name in the title bar opens a menu to switch to a recent
+  workspace, open, create or clone one, or close the workspace and go back
+  to the start screen.
 - Browse collections, folders and requests from disk, sorted as described in the
   [workspace format](workspace-format.md#ordering-and-file-names). Malformed files show as warnings instead of hiding the workspace.
 - Command palette, recent workspaces, light/dark/system theme, resizable

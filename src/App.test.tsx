@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "./lib/types";
 
@@ -116,5 +116,27 @@ describe("App", () => {
     expect(screen.getByRole("tree", { name: "Collections" })).toBeInTheDocument();
     expect(screen.getByRole("treeitem", { name: /Orders/ })).toBeInTheDocument();
     expect(screen.getByText("1 warning")).toBeInTheDocument();
+  });
+
+  it("goes back to the start screen from the workspace menu", async () => {
+    ipcMock.getSettings.mockResolvedValue({
+      ...settings,
+      recentWorkspaces: [...settings.recentWorkspaces, { path: "C:\\work\\users", name: "Users API", openedAt: 0 }],
+    });
+    await act(async () => {
+      render(<App />);
+    });
+    act(() => {
+      useApp.setState({ workspace: { id: "ws", name: "Orders API", description: null, path: "C:\\work\\orders", collections: [], environments: [], warnings: [] } });
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Orders API/ }));
+    // Other recent workspaces are offered; the open one isn't.
+    expect(screen.getByRole("menuitem", { name: "Users API" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Orders API" })).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitem", { name: "Close workspace" }));
+    });
+    expect(useApp.getState().workspace).toBeNull();
+    expect(screen.getByText("Recent")).toBeInTheDocument();
   });
 });
