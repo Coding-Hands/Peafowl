@@ -86,8 +86,8 @@ features.
 ## Getting started
 
 **Just want to look around?** Choose **Clone repository** on the start
-screen and paste `https://github.com/peafowl-dev/sample-workspace.git`.
-The [sample workspace](https://github.com/peafowl-dev/sample-workspace)
+screen and paste `https://github.com/Coding-Hands/sample-workspace.git`.
+The [sample workspace](https://github.com/Coding-Hands/sample-workspace)
 is a guided tour that works straight away against free public APIs.
 
 To start your own:
@@ -138,7 +138,7 @@ You need Node.js 22.12+, pnpm 10, Rust (stable) and the
 [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your OS.
 
 ```sh
-git clone https://github.com/peafowl-dev/Peafowl.git
+git clone https://github.com/Coding-Hands/Peafowl.git
 cd Peafowl
 pnpm install
 pnpm tauri dev      # run with hot reload

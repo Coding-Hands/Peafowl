@@ -10,7 +10,7 @@ tolerated in issues, pull requests, discussions or any other project space.
 ## Reporting
 
 If you experience or witness unacceptable behaviour, contact a maintainer
-of the [peafowl-dev organisation](https://github.com/peafowl-dev) through
+of the [Coding-Hands organisation](https://github.com/Coding-Hands) through
 the contact details on their GitHub profile, and ask for a private
 channel. Please don't post the details in a public issue. Reports are
 handled confidentially. (A dedicated reporting address will be added

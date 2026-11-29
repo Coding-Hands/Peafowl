@@ -2,7 +2,7 @@
 
 ## Using Peafowl
 
-- [Sample workspace](https://github.com/peafowl-dev/sample-workspace): clone
+- [Sample workspace](https://github.com/Coding-Hands/sample-workspace): clone
   it in the app for a ready-to-run tour against public APIs
 - [Features](features.md): everything the app does, and keyboard shortcuts
 - [Workspace format](workspace-format.md): the files Peafowl reads and writes
