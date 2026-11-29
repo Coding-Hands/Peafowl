@@ -85,6 +85,13 @@ features.
 
 ## Getting started
 
+**Just want to look around?** Choose **Clone repository** on the start
+screen and paste `https://github.com/peafowl-dev/sample-workspace.git`.
+The [sample workspace](https://github.com/peafowl-dev/sample-workspace)
+is a guided tour that works straight away against free public APIs.
+
+To start your own:
+
 1. **Create a workspace:** choose **New workspace** and pick an empty
    folder, or **Clone repository** to start from a shared one.
 2. **Add requests:** create a collection and requests from the sidebar,
