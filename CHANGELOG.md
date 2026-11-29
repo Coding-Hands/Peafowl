@@ -7,7 +7,9 @@ notes of the GitHub release, so paste each entry there too.
 
 ## [Unreleased]
 
-First public beta (0.1.0).
+## [0.1.0] - 2026-11-29
+
+First public beta.
 
 ### Added
 
@@ -51,5 +53,6 @@ First public beta (0.1.0).
 - A **Beta** badge in the title bar, on the welcome screen and next to the
   version in Settings, and a **Report an issue** button in Settings that
   opens the GitHub issue tracker.
-[PublicPlannedRepo]: https://github.com/peafowl-dev/peafowl/commits/main
-[Unreleased]: https://github.com/Coding-Hands/Peafowl/commits/main
+
+[Unreleased]: https://github.com/Coding-Hands/Peafowl/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Coding-Hands/Peafowl/releases/tag/v0.1.0
