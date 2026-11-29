@@ -7,9 +7,9 @@
   "homepage": "https://peafowl.dev",
   "repository": {
     "type": "git",
-    "url": "https://github.com/peafowl-dev/peafowl.git"
+    "url": "https://github.com/Coding-Hands/Peafowl.git"
   },
-  "bugs": "https://github.com/peafowl-dev/peafowl/issues",
+  "bugs": "https://github.com/Coding-Hands/Peafowl/issues",
   "type": "module",
   "scripts": {
     "dev": "vite",

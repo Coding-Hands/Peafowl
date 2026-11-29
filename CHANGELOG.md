@@ -44,5 +44,5 @@ First public release candidate (0.1.0).
 - A compact title bar with workspace switcher, search, Git and environment
   controls; light, dark and system themes; command palette and keyboard
   shortcuts.
-
-[Unreleased]: https://github.com/peafowl-dev/peafowl/commits/main
+[PublicPlannedRepo]: https://github.com/peafowl-dev/peafowl/commits/main
+[Unreleased]: https://github.com/Coding-Hands/Peafowl/commits/main

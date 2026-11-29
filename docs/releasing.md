@@ -23,10 +23,6 @@ Rust dependencies and a licence list for the npm dependencies.
 - [ ] Set up the secrets below. Without them the workflow still builds, but
       installers are unsigned and the app can't update itself.
 - [ ] Review third-party notices from the SBOM and licence list.
-- [ ] Links assume the repository is `github.com/peafowl-dev/peafowl`
-      (README, SECURITY.md, CHANGELOG.md, issue templates, `package.json`,
-      `src-tauri/Cargo.toml`). Search for `peafowl-dev/peafowl` and update
-      them if it lives elsewhere.
 - [ ] Set up the `conduct@peafowl.dev` address named in CODE_OF_CONDUCT.md.
 - [ ] In the repository settings, enable private vulnerability reporting
       (SECURITY.md relies on it) and Dependabot alerts.
