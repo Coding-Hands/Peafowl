@@ -142,6 +142,28 @@ describe("mergeRequest", () => {
     expect(r.conflicts).toEqual(["URL: kept your edits (the spec changed it too)", "Description: kept your edits (the spec changed it too)", "Header `X-Version`: kept your edited value"]);
   });
 
+  it("merges examples one by one, keeping ones the user added", () => {
+    const ex = (name: string, status: number, text: string) => ({
+      name,
+      summary: "",
+      body: { type: "none" as const },
+      response: { status, statusText: "", headers: [], body: { type: "json" as const, text } },
+    });
+    const before = gen({ examples: [ex("ok", 200, "1"), ex("gone", 404, "2")] });
+    const after = gen({ examples: [ex("ok", 200, "10"), ex("new", 201, "3")] });
+    // As read from a file: absent fields are null.
+    const stored = (e: ReturnType<typeof ex>) => ({ ...e, method: null, url: null, headers: null });
+    const current: RequestDoc = { ...emptyRequest(), ...oldGen, examples: [stored(ex("ok", 200, "1")), stored(ex("gone", 404, "2")), stored(ex("mine", 500, "4"))] };
+    const r = mergeRequest(current, before, after);
+    expect(r.conflicts).toEqual([]);
+    expect(r.doc.examples.map((e) => [e.name, e.response?.body])).toEqual([
+      ["ok", { type: "json", text: "10" }],
+      ["mine", { type: "json", text: "4" }],
+      ["new", { type: "json", text: "3" }],
+    ]);
+    expect(mergeRequest(current, before, before).changed).toBe(false);
+  });
+
   it("is a no-op when the spec didn't change the request", () => {
     const current: RequestDoc = { ...emptyRequest(), ...oldGen, description: "edited" };
     expect(mergeRequest(current, oldGen, oldGen)).toMatchObject({ changed: false, conflicts: [] });
@@ -272,6 +294,74 @@ describe("OpenAPI export", () => {
     expect(create.auth).toEqual({ type: "none" });
     expect(create.examples.map((e) => e.name)).toEqual(["small", "big"]);
   });
+
+  it("exports response examples and imports them back", async () => {
+    const withExamples: ExportData = {
+      ...data,
+      root: {
+        ...data.root,
+        items: [
+          {
+            kind: "request",
+            path: "a",
+            doc: doc({
+              name: "Create order",
+              method: "POST",
+              url: "{{baseUrl}}/orders",
+              body: { type: "json", text: '{"qty":1}' },
+              examples: [
+                {
+                  name: "201 Created",
+                  summary: "",
+                  body: { type: "json", text: '{"qty":1}' },
+                  response: { status: 201, statusText: "Created", headers: [{ key: "Content-Type", value: "application/json" }], body: { type: "json", text: '{"id":1}' } },
+                },
+                {
+                  name: "too big",
+                  summary: "Over the limit",
+                  body: { type: "json", text: '{"qty":1}' },
+                  response: { status: 422, statusText: "Unprocessable Content", headers: [{ key: "X-Limit", value: "10" }], body: { type: "json", text: '{"error":"qty"}' } },
+                },
+                {
+                  name: "plain",
+                  summary: "",
+                  body: { type: "json", text: '{"qty":1}' },
+                  response: { status: 422, statusText: "", headers: [], body: { type: "text", text: "nope" } },
+                },
+              ],
+            }),
+          },
+        ],
+      },
+    };
+    const { doc: out, notes } = toOpenApi(withExamples, null);
+    const post = (out.paths as Record<string, Record<string, Record<string, unknown>>>)["/orders"].post;
+    const responses = post.responses as Record<string, Record<string, unknown>>;
+    expect(responses["201"]).toEqual({
+      description: "Created",
+      content: { "application/json": { example: { id: 1 }, schema: { type: "object", properties: { id: { type: "integer" } } } } },
+    });
+    expect(responses["422"].content).toMatchObject({
+      "application/json": { examples: { too_big: { summary: "Over the limit", value: { error: "qty" } } } },
+      "text/plain": { examples: { plain: { value: "nope" } } },
+    });
+    // These examples only repeat the request's body, so there are no request body examples.
+    const media = (post.requestBody as { content: Record<string, Record<string, unknown>> }).content["application/json"];
+    expect(media.examples).toBeUndefined();
+    expect(notes.join("\n")).toMatch(/Example response headers/);
+
+    const result = await exportOpenApi({ data: withExamples, format: "json" });
+    if (result.status !== "ok") throw new Error(result.message);
+    expect(result.errors).toEqual([]);
+    const back = await loadSpec({ text: result.text, source: { kind: "file", fileName: result.fileName }, allowedHosts: [], options: { environmentsFromServers: false } }, noRefs);
+    if (back.status !== "ok") throw new Error(JSON.stringify(back));
+    const create = back.result.plan.requests[0];
+    expect(create.examples.map((e) => [e.name, e.response?.status, e.response?.body.type])).toEqual([
+      ["201 Created", 201, "json"],
+      ["too_big", 422, "json"],
+    ]);
+  });
+
 
   it("carries over responses, components and extensions from the source spec", () => {
     const source = {

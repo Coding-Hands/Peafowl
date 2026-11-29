@@ -2,7 +2,16 @@ import { create } from "zustand";
 import { listen } from "@tauri-apps/api/event";
 import { ipc, newId, toAppError } from "../lib/ipc";
 import { emptyRequest, remapPath, sameDoc } from "../lib/http";
-import type { AppError, HttpResponse, RequestContext, RequestDoc, RequestInspection, ScriptOutcome, WsEvent } from "../lib/types";
+import type {
+  AppError,
+  HttpResponse,
+  RequestContext,
+  RequestDoc,
+  RequestExample,
+  RequestInspection,
+  ScriptOutcome,
+  WsEvent,
+} from "../lib/types";
 
 export interface WsLogEntry {
   dir: "in" | "out" | "info" | "error";
@@ -84,6 +93,11 @@ interface EditorsState {
   dismissImportNotes: (key: string) => void;
   /** Applies a rename done elsewhere (the tree) without losing other edits. */
   setName: (key: string, name: string) => void;
+  /**
+   * Applies a change to the example list that was just written to disk
+   * (`savedExamples`), keeping unsaved edits to the request and its examples.
+   */
+  applyExamples: (key: string, change: (list: RequestExample[]) => RequestExample[], savedExamples: RequestExample[]) => void;
   reset: () => void;
 }
 
@@ -371,6 +385,22 @@ export const useEditors = create<EditorsState>((set, get) => {
       if (editor?.status !== "ready") return;
       const draftName = editor.draft.name === editor.saved.name ? name : editor.draft.name;
       patch(key, { saved: { ...editor.saved, name }, draft: { ...editor.draft, name: draftName } });
+    },
+
+    applyExamples: (key, change, savedExamples) => {
+      const editor = get().editors[key];
+      if (editor?.status !== "ready") return;
+      const expected = change(editor.saved.examples);
+      const draft = change(editor.draft.examples);
+      // Examples without unsaved edits take the saved version (as normalized
+      // on disk); edited ones keep the user's draft.
+      const same = (a: RequestExample | undefined, b: RequestExample | undefined) => JSON.stringify(a) === JSON.stringify(b);
+      const examples =
+        draft.length === savedExamples.length ? draft.map((ex, i) => (same(ex, expected[i]) ? savedExamples[i] : ex)) : draft;
+      patch(key, {
+        saved: { ...editor.saved, examples: savedExamples },
+        draft: { ...editor.draft, examples },
+      });
     },
 
     reset: () => {

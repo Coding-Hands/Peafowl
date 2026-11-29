@@ -5,9 +5,11 @@
 // components, responses and extensions are carried over for matching
 // operations. Anything that can't be represented is reported.
 
-import type { Auth, Body, KeyValue, RequestDoc } from "../lib/types";
+import type { Auth, Body, KeyValue, RequestDoc, RequestExample } from "../lib/types";
 import type { ExportData, ExportFolder, ExportItem } from "../interop/plan";
-import { matchOps } from "./diff";
+import { bodyText, responseContentType } from "../lib/examples";
+import { reasonPhrase, responseExampleName } from "./convert";
+import { fingerprint, matchOps } from "./diff";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -162,6 +164,88 @@ function contentFor(body: Body, headers: KeyValue[], examples: RequestDoc["examp
   }
 }
 
+/**
+ * The examples whose bodies are request body examples: all examples with a
+ * body, unless only examples without a response vary the body (then the
+ * others just repeat the request's body and are left out).
+ */
+function requestBodyExamples(doc: RequestDoc): RequestExample[] {
+  const withBody = doc.examples.filter((e) => e.body.type !== "none");
+  const varies = withBody.some((e) => e.response && fingerprint(e.body) !== fingerprint(doc.body));
+  return withBody.filter((e) => !e.response || varies);
+}
+
+const exampleKey = (name: string) => name.replace(/[^A-Za-z0-9._-]/g, "_") || "example";
+
+function responseValue(body: Body): unknown {
+  if (body.type !== "json") return bodyText(body);
+  try {
+    return JSON.parse(body.text);
+  } catch {
+    return body.text;
+  }
+}
+
+/**
+ * The operation's responses with the request's response examples added,
+ * grouped by status code and content type. Responses from the source spec
+ * keep everything else they had.
+ */
+function withResponseExamples(source: Obj, doc: RequestDoc, notes: Set<string>): Obj {
+  const out: Obj = { ...source };
+  const groups = new Map<string, { code: string; type: string | null; examples: RequestExample[] }>();
+  for (const ex of doc.examples) {
+    const r = ex.response;
+    if (!r) continue;
+    const code = String(r.status);
+    const type = r.body.type === "none" ? null : (responseContentType(r) ?? "text/plain").split(";")[0].trim();
+    const key = `${code} ${type ?? ""}`;
+    if (!groups.has(key)) groups.set(key, { code, type, examples: [] });
+    groups.get(key)!.examples.push(ex);
+    if (r.headers.some((h) => h.key.trim() && h.key.toLowerCase() !== "content-type")) {
+      notes.add("Example response headers aren't exported (OpenAPI describes response headers with schemas).");
+    }
+    if ((ex.method != null && ex.method !== doc.method) || (ex.url != null && ex.url !== doc.url)) {
+      notes.add("Examples sent with a different method or URL are exported under their request's operation.");
+    }
+  }
+  for (const { code, type, examples } of groups.values()) {
+    const prev = isObj(out[code]) ? (out[code] as Obj) : undefined;
+    if (prev && "$ref" in prev) {
+      notes.add("Examples of responses defined by $ref weren't exported.");
+      continue;
+    }
+    const first = examples[0].response!;
+    const response: Obj = { ...(prev ?? { description: first.statusText || reasonPhrase(code) || "Response" }) };
+    out[code] = response;
+    if (!type) continue;
+    const content: Obj = { ...(isObj(response.content) ? response.content : {}) };
+    const media: Obj = { ...(isObj(content[type]) ? (content[type] as Obj) : {}) };
+    const description = str(response.description);
+    const single = examples.length === 1 && media.examples === undefined && examples[0].name === responseExampleName(code, description);
+    if (single) {
+      media.example = responseValue(examples[0].response!.body);
+    } else {
+      const named: Obj = { ...(isObj(media.examples) ? media.examples : {}) };
+      for (const ex of examples) {
+        const k = exampleKey(ex.name);
+        const old = isObj(named[k]) && !("$ref" in named[k]) ? (named[k] as Obj) : {};
+        const summary = ex.summary.trim() && ex.summary !== description ? { summary: ex.summary } : {};
+        const { summary: _old, ...rest } = old;
+        named[k] = { ...rest, ...summary, value: responseValue(ex.response!.body) };
+      }
+      media.examples = named;
+    }
+    if (media.schema === undefined) {
+      const value = responseValue(first.body);
+      media.schema = first.body.type === "json" && typeof value !== "string" ? inferSchema(value) : { type: "string" };
+    }
+    content[type] = media;
+    response.content = content;
+  }
+  return out;
+}
+
 interface Walked {
   doc: RequestDoc;
   openapi: Obj | null;
@@ -275,6 +359,7 @@ export function toOpenApi(data: ExportData, source: Obj | null): OpenApiExport {
   const usedIds = new Set<string>();
   let scripts = 0;
   let settings = 0;
+  let placeholders = 0;
 
   for (const w of walked) {
     const { doc } = w;
@@ -324,7 +409,7 @@ export function toOpenApi(data: ExportData, source: Obj | null): OpenApiExport {
       operationId: str(w.openapi?.operationId) && !usedIds.has(str(w.openapi?.operationId)) ? (usedIds.add(str(w.openapi?.operationId)), str(w.openapi?.operationId)) : operationIdFrom(doc.name, usedIds),
       ...(parameters.length ? { parameters } : {}),
     };
-    const content = contentFor(doc.body, allHeaders, doc.examples, notes);
+    const content = contentFor(doc.body, allHeaders, requestBodyExamples(doc), notes);
     if (content) {
       // Keep the source schema (and its $refs) when the media type matches.
       const srcContent = src && isObj(src.op.requestBody) && isObj(src.op.requestBody.content) ? src.op.requestBody.content : {};
@@ -337,7 +422,9 @@ export function toOpenApi(data: ExportData, source: Obj | null): OpenApiExport {
     const sec = requirement(w.auth, schemes, notes);
     if (sec === undefined && w.auth.type !== "inherit") notes.add("Some auth configurations couldn't be expressed.");
     if (sec !== undefined && JSON.stringify(sec) !== JSON.stringify(rootSecurity)) op.security = sec;
-    op.responses = src && isObj(src.op.responses) ? src.op.responses : { default: { description: "Response" } };
+    const responses = withResponseExamples(src && isObj(src.op.responses) ? src.op.responses : {}, doc, notes);
+    if (!Object.keys(responses).length) placeholders++;
+    op.responses = Object.keys(responses).length ? responses : { default: { description: "Response" } };
     if (src) for (const [k, v] of Object.entries(src.op)) if (k.startsWith("x-")) op[k] = v;
     if (src?.op.deprecated) op.deprecated = true;
     paths[path][method] = op;
@@ -345,7 +432,11 @@ export function toOpenApi(data: ExportData, source: Obj | null): OpenApiExport {
     if (doc.scripts.preRequest.trim() || doc.scripts.postResponse.trim()) scripts++;
     if (Object.keys(doc.settings).length) settings++;
   }
-  if (!srcOps.length) notes.add("Responses aren't recorded in the collection; operations have a placeholder default response.");
+  if (placeholders) {
+    notes.add(
+      `${placeholders} request${placeholders === 1 ? " has" : "s have"} no examples with responses; ${placeholders === 1 ? "its operation has" : "their operations have"} a placeholder default response.`,
+    );
+  }
   if (scripts) notes.add(`Scripts can't be represented in OpenAPI (${scripts} request${scripts === 1 ? "" : "s"}).`);
   if (settings) notes.add("Request settings (timeouts, redirects, TLS) can't be represented in OpenAPI.");
   if (root.variables.some((v) => v.name !== mainPrefix)) notes.add("Collection variables other than the base URL aren't exported.");

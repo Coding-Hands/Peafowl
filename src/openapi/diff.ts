@@ -7,7 +7,8 @@
 // a field the user edited is kept and reported as a conflict. Scripts and
 // settings are never touched.
 
-import type { KeyValue, RequestDoc, Variable } from "../lib/types";
+import type { KeyValue, RequestDoc, RequestExample, Variable } from "../lib/types";
+import { normalizeExample } from "../lib/examples";
 import type { PlanRequest } from "./convert";
 
 type Obj = Record<string, unknown>;
@@ -202,7 +203,7 @@ export interface MergeResult {
   conflicts: string[];
 }
 
-function mergeList<T extends { enabled?: boolean }>(
+function mergeList<T>(
   current: T[],
   oldGen: T[],
   newGen: T[],
@@ -240,7 +241,7 @@ function mergeList<T extends { enabled?: boolean }>(
 export function mergeRequest(current: RequestDoc, oldGen: PlanRequest, newGen: PlanRequest): MergeResult {
   const conflicts: string[] = [];
   const doc: RequestDoc = { ...current };
-  const field = <K extends "method" | "url" | "description" | "body" | "auth" | "examples">(name: K, label: string) => {
+  const field = <K extends "method" | "url" | "description" | "body" | "auth">(name: K, label: string) => {
     const cur = current[name];
     const o = oldGen[name];
     const n = newGen[name];
@@ -252,7 +253,10 @@ export function mergeRequest(current: RequestDoc, oldGen: PlanRequest, newGen: P
   field("url", "URL");
   field("body", "Body");
   field("auth", "Auth");
-  field("examples", "Body examples");
+  // Examples merge one by one (by name), so ones the user added are kept.
+  const examples = (list: RequestExample[]) => list.map(normalizeExample);
+  const mergedExamples = mergeList<RequestExample>(examples(current.examples), examples(oldGen.examples), examples(newGen.examples), (e) => e.name, "Example", conflicts);
+  if (!same(mergedExamples, examples(current.examples))) doc.examples = mergedExamples;
   field("description", "Description");
   doc.headers = mergeList<KeyValue>(current.headers, oldGen.headers, newGen.headers, (h) => h.key, "Header", conflicts);
   doc.variables = mergeList<Variable>(current.variables, oldGen.variables, newGen.variables, (v) => v.name, "Variable", conflicts);

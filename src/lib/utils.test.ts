@@ -11,6 +11,7 @@ const node = (path: string, children: TreeNode[] = []): TreeNode => ({
   method: null,
   url: null,
   children,
+  examples: [],
 });
 
 describe("resolveTheme", () => {

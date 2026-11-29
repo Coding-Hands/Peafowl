@@ -3,18 +3,13 @@
 // Anything that can't be represented is reported in `notes`, never dropped
 // silently.
 
-import type { Auth, Body, KeyValue, MultipartField, OAuth2Config, Variable } from "../lib/types";
+import type { Auth, Body, KeyValue, MultipartField, OAuth2Config, RequestExample, Variable } from "../lib/types";
+import { uniqueName } from "../lib/examples";
 import { sampleFromSchema } from "./sample";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
-
-export interface RequestExample {
-  name: string;
-  summary: string;
-  body: Body;
-}
 
 export interface PlanRequest {
   name: string;
@@ -114,6 +109,109 @@ function pickMediaType(content: Obj): string | undefined {
     types.find((t) => t.startsWith("text/")) ??
     types[0]
   );
+}
+
+/** Reason phrases for the status codes specs use most. */
+const REASONS: Record<string, string> = {
+  "200": "OK",
+  "201": "Created",
+  "202": "Accepted",
+  "204": "No Content",
+  "301": "Moved Permanently",
+  "302": "Found",
+  "304": "Not Modified",
+  "400": "Bad Request",
+  "401": "Unauthorized",
+  "403": "Forbidden",
+  "404": "Not Found",
+  "405": "Method Not Allowed",
+  "409": "Conflict",
+  "410": "Gone",
+  "412": "Precondition Failed",
+  "415": "Unsupported Media Type",
+  "422": "Unprocessable Content",
+  "429": "Too Many Requests",
+  "500": "Internal Server Error",
+  "502": "Bad Gateway",
+  "503": "Service Unavailable",
+};
+
+/** The reason phrase for a status code, if it's a common one. */
+export const reasonPhrase = (code: string): string => REASONS[code] ?? "";
+
+/** The name an unnamed response example gets, such as "404 Not Found". */
+export function responseExampleName(code: string, description: string): string {
+  return `${code} ${REASONS[code] ?? description.split("\n")[0].slice(0, 60)}`.trim();
+}
+
+/** Picks the response content type to read examples from. */
+function pickResponseMedia(content: Obj): string | undefined {
+  const types = Object.keys(content);
+  return types.find((t) => JSON_TYPE.test(t)) ?? types.find((t) => /xml/i.test(t)) ?? types.find((t) => t.startsWith("text/")) ?? types[0];
+}
+
+function responseBodyFor(media: string, value: unknown): Body {
+  if (JSON_TYPE.test(media)) {
+    if (typeof value === "string") {
+      try {
+        JSON.parse(value);
+        return { type: "json", text: value };
+      } catch {
+        return { type: "json", text: JSON.stringify(value) };
+      }
+    }
+    return { type: "json", text: JSON.stringify(value, null, 2) };
+  }
+  if (/xml/i.test(media)) return { type: "xml", text: scalar(value) };
+  return { type: "text", text: scalar(value) };
+}
+
+/**
+ * Response examples of an operation, one per example value given in the
+ * spec (explicit examples only; none are generated from schemas). A request
+ * body example with the same name supplies the example's request body.
+ */
+function responseExamples(op: Obj, bodyExamples: RequestExample[], body: Body, notes: Set<string>): RequestExample[] {
+  const out: RequestExample[] = [];
+  for (const [code, resp] of Object.entries(isObj(op.responses) ? op.responses : {})) {
+    if (!isObj(resp) || !isObj(resp.content)) continue;
+    const media = pickResponseMedia(resp.content);
+    if (!media) continue;
+    const m = isObj(resp.content[media]) ? (resp.content[media] as Obj) : {};
+    const values: { name: string | null; summary: string; value: unknown }[] = [];
+    if (isObj(m.examples)) {
+      for (const [name, ex] of Object.entries(m.examples)) {
+        if (!isObj(ex)) continue;
+        if (ex.value === undefined) {
+          if (ex.externalValue) notes.add("Examples with externalValue aren't fetched.");
+          continue;
+        }
+        values.push({ name, summary: str(ex.summary), value: ex.value });
+      }
+    } else if (m.example !== undefined) {
+      values.push({ name: null, summary: "", value: m.example });
+    }
+    if (!values.length) continue;
+    if (!/^[1-5]\d\d$/.test(code)) {
+      notes.add(`Examples of "${code}" responses aren't imported (examples need a specific status code).`);
+      continue;
+    }
+    for (const v of values) {
+      const paired = v.name !== null ? bodyExamples.find((b) => b.name === v.name) : undefined;
+      out.push({
+        name: v.name ?? responseExampleName(code, str(resp.description)),
+        summary: v.summary || paired?.summary || str(resp.description),
+        body: paired?.body ?? body,
+        response: {
+          status: Number(code),
+          statusText: REASONS[code] ?? "",
+          headers: [{ key: "Content-Type", value: media }],
+          body: responseBodyFor(media, v.value),
+        },
+      });
+    }
+  }
+  return out;
 }
 
 function jsonText(v: unknown): string {
@@ -273,7 +371,7 @@ export function convert(doc: Obj, options: ConvertOptions): ConvertResult {
       const url = `{{baseUrl}}${path.replace(/\{([^}]+)\}/g, "{{$1}}")}${query.length ? `?${query.join("&")}` : ""}`;
 
       let body: Body = { type: "none" };
-      const examples: RequestExample[] = [];
+      const bodyExamples: RequestExample[] = [];
       const reqBody = isObj(op.requestBody) ? op.requestBody : undefined;
       if (reqBody && isObj(reqBody.content)) {
         const content = reqBody.content;
@@ -288,11 +386,11 @@ export function convert(doc: Obj, options: ConvertOptions): ConvertResult {
                 if (ex.externalValue) notes.add("Examples with externalValue aren't fetched.");
                 continue;
               }
-              examples.push({ name: exName, summary: str(ex.summary), body: bodyFor(media, mediaObj, ex.value) });
+              bodyExamples.push({ name: exName, summary: str(ex.summary), body: bodyFor(media, mediaObj, ex.value) });
             }
           }
           const single = mediaObj.example !== undefined ? mediaObj.example : undefined;
-          if (examples.length) body = examples[0].body;
+          if (bodyExamples.length) body = bodyExamples[0].body;
           else if (single !== undefined) body = bodyFor(media, mediaObj, single);
           else body = bodyFor(media, mediaObj, JSON_TYPE.test(media) ? sampleFromSchema(mediaObj.schema, { mode: "request" }) : undefined);
           const defaultType = body.type === "json" ? "application/json" : body.type === "xml" ? "application/xml" : null;
@@ -301,6 +399,17 @@ export function convert(doc: Obj, options: ConvertOptions): ConvertResult {
           }
           if (body.type === "text" && !media.startsWith("text/plain")) headers.push({ key: "Content-Type", value: media });
         }
+      }
+
+      // Body examples become request examples when there's a choice (one is
+      // just the body); response examples pair with them by name.
+      const withResponses = responseExamples(op, bodyExamples, body, notes);
+      const examples: RequestExample[] = [];
+      for (const ex of [
+        ...(bodyExamples.length > 1 ? bodyExamples.filter((b) => !withResponses.some((r) => r.name === b.name)) : []),
+        ...withResponses,
+      ]) {
+        examples.push({ ...ex, name: uniqueName(ex.name, examples.map((e) => e.name)) });
       }
 
       if (isObj(op.callbacks) && Object.keys(op.callbacks).length) notes.add("Callbacks aren't imported.");
@@ -326,7 +435,7 @@ export function convert(doc: Obj, options: ConvertOptions): ConvertResult {
         body,
         auth,
         variables,
-        examples: examples.length > 1 ? examples : [],
+        examples,
         openapi: { ...(str(op.operationId) ? { operationId: str(op.operationId) } : {}), method, path },
       };
       const tag = Array.isArray(op.tags) && op.tags.length ? String(op.tags[0]) : null;

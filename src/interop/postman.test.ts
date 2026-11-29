@@ -33,7 +33,22 @@ const collection = {
           event: [
             { listen: "test", script: { exec: ["pm.test('ok', () => pm.response.to.have.status(200));", "pm.environment.set('id', pm.response.json().id);"] } },
           ],
-          response: [{ name: "Found", originalRequest: { method: "GET", url: "x" }, code: 200, body: "{}" }],
+          response: [
+            {
+              name: "Found",
+              originalRequest: {
+                method: "GET",
+                header: [{ key: "Accept", value: "application/json" }],
+                url: { raw: "{{baseUrl}}/orders/:orderId", variable: [{ key: "orderId", value: "7" }] },
+              },
+              status: "OK",
+              code: 200,
+              _postman_previewlanguage: "json",
+              header: [{ key: "Content-Type", value: "application/json" }],
+              body: '{"id":7}',
+            },
+            { name: "Found", code: 404, status: "Not Found", body: "nope" },
+          ],
         },
         {
           name: "Create order",
@@ -97,7 +112,40 @@ describe("Postman import", () => {
     expect(create.body).toEqual({ type: "json", text: '{"qty":1}' });
     expect(create.auth).toEqual({ type: "basic", username: "ann", password: "{{pw}}" });
     expect(create.settings).toEqual({ followRedirects: false, verifyTls: false });
-    expect(create.examples).toEqual([{ name: "Big", summary: "", body: { type: "json", text: '{"qty":99}' } }]);
+    expect(create.examples).toEqual([
+      {
+        name: "Big",
+        summary: "",
+        body: { type: "json", text: '{"qty":99}' },
+        response: { status: 200, statusText: "", headers: [], body: { type: "none" } },
+      },
+    ]);
+  });
+
+  it("imports saved responses as examples with the request they were saved from", () => {
+    expect(get.examples).toEqual([
+      {
+        name: "Found",
+        summary: "",
+        method: "GET",
+        url: "{{baseUrl}}/orders/7",
+        headers: [{ key: "Accept", value: "application/json" }],
+        body: { type: "none" },
+        response: {
+          status: 200,
+          statusText: "OK",
+          headers: [{ key: "Content-Type", value: "application/json" }],
+          body: { type: "json", text: '{"id":7}' },
+        },
+      },
+      {
+        // Names are made unique; what isn't saved follows the request.
+        name: "Found 2",
+        summary: "",
+        body: { type: "none" },
+        response: { status: 404, statusText: "Not Found", headers: [], body: { type: "text", text: "nope" } },
+      },
+    ]);
   });
 
   it("maps other bodies and auth", () => {
@@ -115,7 +163,6 @@ describe("Postman import", () => {
     expect(all).toMatch(/digest authentication isn't supported/);
     expect(all).toMatch(/\{\{\$guid\}\}/);
     expect(all).toMatch(/Collection-level scripts/);
-    expect(all).toMatch(/Saved example responses/);
     expect(all).toMatch(/Upload: script uses pm.sendRequest/);
   });
 
@@ -186,7 +233,30 @@ describe("Postman export", () => {
         {
           kind: "request",
           path: "collections/Shop/Create.request.json",
-          doc: doc({ name: "Create", method: "POST", url: "{{baseUrl}}/orders", body: { type: "json", text: '{"qty":1}' }, auth: { type: "none" } }),
+          doc: doc({
+            name: "Create",
+            method: "POST",
+            url: "{{baseUrl}}/orders",
+            body: { type: "json", text: '{"qty":1}' },
+            auth: { type: "none" },
+            examples: [
+              {
+                name: "Created",
+                summary: "",
+                method: "POST",
+                url: "{{baseUrl}}/orders?dry=1",
+                headers: [{ key: "X-Mode", value: "test" }],
+                body: { type: "json", text: '{"qty":2}' },
+                response: {
+                  status: 201,
+                  statusText: "Created",
+                  headers: [{ key: "Content-Type", value: "application/json" }],
+                  body: { type: "json", text: '{"id":9}' },
+                },
+              },
+              { name: "Body only", summary: "", body: { type: "text", text: "hi" } },
+            ],
+          }),
         },
       ],
     },
@@ -210,6 +280,28 @@ describe("Postman export", () => {
     expect(get.protocolProfileBehavior).toEqual({ followRedirects: false });
     expect(out.item[1].request.body).toEqual({ mode: "raw", raw: '{"qty":1}', options: { raw: { language: "json" } } });
     expect(out.item[1].request.auth).toEqual({ type: "noauth" });
+  });
+
+  it("writes examples as saved responses", () => {
+    const [created, bodyOnly] = out.item[1].response;
+    expect(created).toEqual({
+      name: "Created",
+      originalRequest: {
+        method: "POST",
+        header: [{ key: "X-Team", value: "core" }, { key: "X-Mode", value: "test" }],
+        url: expect.objectContaining({ raw: "{{baseUrl}}/orders?dry=1" }),
+        body: { mode: "raw", raw: '{"qty":2}', options: { raw: { language: "json" } } },
+      },
+      status: "Created",
+      code: 201,
+      _postman_previewlanguage: "json",
+      header: [{ key: "Content-Type", value: "application/json" }],
+      cookie: [],
+      body: '{"id":9}',
+    });
+    // An example without a response is the request as it would be sent.
+    expect(bodyOnly.originalRequest.url.raw).toBe("{{baseUrl}}/orders");
+    expect(bodyOnly.code).toBeUndefined();
   });
 
   it("exports environments without secret values and reports losses", () => {
@@ -236,6 +328,12 @@ describe("Postman export", () => {
     const create = back.plan.items[1] as PlanRequest;
     expect(create.body).toEqual({ type: "json", text: '{"qty":1}' });
     expect(create.auth).toEqual({ type: "none" });
+    expect(create.examples?.[0]).toMatchObject({
+      name: "Created",
+      url: "{{baseUrl}}/orders?dry=1",
+      body: { type: "json", text: '{"qty":2}' },
+      response: { status: 201, statusText: "Created", body: { type: "json", text: '{"id":9}' } },
+    });
   });
 
   it("splits URLs like Postman", () => {

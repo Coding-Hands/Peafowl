@@ -312,3 +312,180 @@ describe("Bruno export", () => {
     expect(back.plan.environments[0].variables.map((v) => [v.name, v.secret])).toEqual([["baseUrl", false], ["token", true]]);
   });
 });
+
+describe("Bruno examples", () => {
+  // Laid out the way Bruno writes examples: two-space levels, `key: {`
+  // sections, and response content between ''' lines.
+  const createOrder = `meta {
+  name: Create order
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/orders/:shop
+  body: json
+  auth: none
+}
+
+params:path {
+  shop: main
+}
+
+body:json {
+  {
+    "qty": 1
+  }
+}
+
+example {
+  name: Created
+  description: A new order
+
+  request: {
+    url: {{baseUrl}}/orders/:shop
+    method: post
+    mode: json
+    headers: {
+      X-Mode: test
+      ~X-Off: 1
+    }
+
+    body:json: {
+      {
+        "qty": 2
+      }
+    }
+  }
+
+  response: {
+    headers: {
+      content-type: application/json
+    }
+
+    status: {
+      code: 201
+      text: Created
+    }
+
+    body: {
+      type: json
+      content: '''
+        {
+          "id": 9
+        }
+      '''
+    }
+  }
+}
+
+example {
+  name: Created
+
+  request: {
+    url: {{baseUrl}}/orders/:shop
+    method: post
+    mode: none
+  }
+
+  response: {
+    status: {
+      code: 409
+    }
+  }
+}
+`;
+  const files = [
+    { path: "bruno.json", text: JSON.stringify({ version: "1", name: "Shop", type: "collection" }) },
+    { path: "Create order.bru", text: createOrder },
+  ];
+  const created = (plan: { items: unknown[] }) => plan.items[0] as PlanRequest;
+
+  it("imports examples with their request and response", () => {
+    const { plan } = importBruno(files, "shop");
+    expect(created(plan).examples).toEqual([
+      {
+        name: "Created",
+        summary: "A new order",
+        method: "POST",
+        url: "{{baseUrl}}/orders/{{shop}}",
+        headers: [{ key: "X-Mode", value: "test" }, { key: "X-Off", value: "1", enabled: false }],
+        body: { type: "json", text: '{\n  "qty": 2\n}' },
+        response: {
+          status: 201,
+          statusText: "Created",
+          headers: [{ key: "content-type", value: "application/json" }],
+          body: { type: "json", text: '{\n  "id": 9\n}' },
+        },
+      },
+      {
+        name: "Created 2",
+        summary: "",
+        method: "POST",
+        url: "{{baseUrl}}/orders/{{shop}}",
+        headers: [],
+        body: { type: "none" },
+        response: { status: 409, statusText: "", headers: [], body: { type: "none" } },
+      },
+    ]);
+  });
+
+  it("exports examples in Bruno's layout and imports them back the same", () => {
+    const { plan } = importBruno(files, "shop");
+    const r = created(plan);
+    const doc = { ...emptyRequest(), name: r.name, method: r.method, url: r.url, body: r.body, variables: r.variables, examples: r.examples ?? [] };
+    const out = exportBruno({
+      kind: "collection",
+      problems: [],
+      environments: [],
+      root: { path: "collections/Shop", name: "Shop", description: "", headers: [], auth: { type: "none" }, variables: [], items: [{ kind: "request", path: "x", doc }] },
+    });
+    const text = out.files.find((f) => f.path === "Create order.bru")!.text;
+    expect(text).toContain(
+      [
+        "example {",
+        "  name: Created",
+        "  description: A new order",
+        "",
+        "  request: {",
+        "    url: {{baseUrl}}/orders/:shop",
+        "    method: post",
+        "    mode: json",
+        "    headers: {",
+        "      X-Mode: test",
+        "      ~X-Off: 1",
+        "    }",
+        "    body:json: {",
+        "      {",
+        '        "qty": 2',
+        "      }",
+        "    }",
+        "  }",
+        "",
+        "  response: {",
+        "    headers: {",
+        "      content-type: application/json",
+        "    }",
+        "",
+        "    status: {",
+        "      code: 201",
+        "      text: Created",
+        "    }",
+        "",
+        "    body: {",
+        "      type: json",
+        "      content: '''",
+        "        {",
+        '          "id": 9',
+        "        }",
+        "      '''",
+        "    }",
+        "  }",
+        "}",
+      ].join("\n"),
+    );
+    expect(out.notes.join("\n")).not.toMatch(/example/i);
+    const back = importBruno(out.files, "shop");
+    expect(created(back.plan).examples).toEqual(r.examples);
+  });
+});

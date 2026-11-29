@@ -8,6 +8,7 @@ import type { ContainerDoc } from "../lib/types";
 import type { EnvDraft } from "../store/docs";
 import { cn, methodClass, methodLabel, shortcutLabel } from "../lib/utils";
 import { ContainerEditor, EnvironmentEditor, WorkspaceSettingsEditor } from "./DocEditors";
+import { ExampleEditor } from "./ExampleEditor";
 import { GitPanel } from "./GitPanel";
 import { RequestEditor } from "./RequestEditor";
 import { RunnerPanel } from "./RunnerPanel";
@@ -26,8 +27,10 @@ function useTabLabel(tab: Tab): { name: string; badge: React.ReactNode } {
   switch (tab.kind) {
     case "request": {
       const method = draft ? (draft.protocol === "websocket" ? "WS" : draft.method) : (node?.method ?? null);
+      const name = draft?.name ?? node?.name ?? tab.key;
+      const example = tab.example != null ? (draft?.examples[tab.example] ?? null) : null;
       return {
-        name: draft?.name ?? node?.name ?? tab.key,
+        name: example ? `${name} › ${example.name}` : name,
         badge: <span className={cn("font-mono text-[10px] font-semibold", methodClass(method))}>{methodLabel(method)}</span>,
       };
     }
@@ -193,6 +196,9 @@ function RequestPane({ tab }: { tab: Tab }) {
         <p className="mt-2 text-xs text-muted">{tab.path}</p>
       </div>
     );
+  }
+  if (tab.example != null && editor.draft.examples[tab.example]) {
+    return <ExampleEditor key={tab.example} tabKey={tab.key} editor={editor} index={tab.example} />;
   }
 
   return (

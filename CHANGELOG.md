@@ -18,6 +18,10 @@ First public release candidate (0.1.0).
   binary bodies, timeouts, cancellation, redirects and TLS options. The
   response viewer shows pretty and raw bodies, headers, cookies and timing,
   and can save bodies to a file.
+- **Examples:** save a request and its response as a named example,
+  listed under the request in the tree and editable like a request.
+  Imported from and exported to Postman saved responses, Bruno `example`
+  blocks and OpenAPI request and response examples.
 - **Collections and folders** with inherited headers, auth and variables;
   **environments** with per-user local overrides and secrets kept in the
   OS credential store.

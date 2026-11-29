@@ -266,3 +266,62 @@ paths:
     });
   });
 });
+
+describe("response examples", () => {
+  const spec = {
+    openapi: "3.1.0",
+    info: { title: "Shop", version: "1" },
+    paths: {
+      "/orders": {
+        post: {
+          operationId: "createOrder",
+          requestBody: {
+            content: {
+              "application/json": {
+                examples: {
+                  small: { summary: "One item", value: { qty: 1 } },
+                  big: { value: { qty: 99 } },
+                  draft: { value: { qty: 0 } },
+                },
+              },
+            },
+          },
+          responses: {
+            "201": {
+              description: "The new order",
+              content: { "application/json": { examples: { small: { value: { id: 1 } }, big: { summary: "Bulk", value: { id: 2 } } } } },
+            },
+            "400": { description: "Invalid", content: { "application/json": { example: { error: "qty" } } } },
+            "404": { description: "No content, so no example" },
+            default: { description: "Error", content: { "application/json": { example: { error: "x" } } } },
+          },
+        },
+      },
+    },
+  };
+  const { plan, notes } = convert(spec, { environmentsFromServers: false });
+  const create = plan.requests[0];
+
+  it("pairs request and response examples by name and keeps the rest", () => {
+    expect(create.examples.map((e) => [e.name, e.response?.status ?? null])).toEqual([
+      ["draft", null],
+      ["small", 201],
+      ["big", 201],
+      ["400 Bad Request", 400],
+    ]);
+    const [, small, big, bad] = create.examples;
+    expect(small).toMatchObject({
+      summary: "One item",
+      body: { type: "json", text: '{\n  "qty": 1\n}' },
+      response: {
+        statusText: "Created",
+        headers: [{ key: "Content-Type", value: "application/json" }],
+        body: { type: "json", text: '{\n  "id": 1\n}' },
+      },
+    });
+    expect(big.summary).toBe("Bulk");
+    // An unpaired response example sends the request's own body.
+    expect(bad).toMatchObject({ summary: "Invalid", body: create.body, response: { body: { type: "json", text: '{\n  "error": "qty"\n}' } } });
+    expect(notes.join("\n")).toMatch(/"default" responses aren't imported/);
+  });
+});

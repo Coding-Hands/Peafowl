@@ -150,7 +150,7 @@ pub struct RequestDoc {
     pub url: String,
     pub headers: Vec<KeyValue>,
     pub body: Body,
-    /// Named example bodies (e.g. from an OpenAPI spec), selectable in the editor.
+    /// Saved examples: a request snapshot and optionally its response.
     pub examples: Vec<RequestExample>,
     pub auth: crate::auth::Auth,
     pub variables: Vec<Variable>,
@@ -300,22 +300,58 @@ fn body_from_disk(value: Option<&Value>, raw: Option<&RawValue>) -> AppResult<Bo
     })
 }
 
+/// A saved example of the request: what was sent and, optionally, the
+/// response that came back. Examples imported from an OpenAPI spec may hold
+/// only a body.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestExample {
     pub name: String,
     #[serde(default)]
     pub summary: String,
+    /// The method sent; `None` means the request's own.
+    #[serde(default)]
+    pub method: Option<String>,
+    /// The URL sent; `None` means the request's own.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// The headers sent; `None` means the request's own.
+    #[serde(default)]
+    pub headers: Option<Vec<KeyValue>>,
+    #[serde(default)]
+    pub body: Body,
+    #[serde(default)]
+    pub response: Option<ExampleResponse>,
+}
+
+/// The response saved with an example.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExampleResponse {
+    pub status: u16,
+    #[serde(default)]
+    pub status_text: String,
+    #[serde(default)]
+    pub headers: Vec<KeyValue>,
+    #[serde(default)]
     pub body: Body,
 }
 
-/// Examples on disk: `[{ "name", "summary"?, "body": <body as on disk> }]`,
-/// as JSON text. Each example keeps unknown fields of the existing example
-/// with the same name.
+const EXAMPLE_KEYS: &[&str] = &[
+    "name", "summary", "method", "url", "headers", "body", "response",
+];
+const RESPONSE_KEYS: &[&str] = &["status", "statusText", "headers", "body"];
+
+/// Examples on disk, as JSON text:
+/// `[{ "name", "summary"?, "method"?, "url"?, "headers"?, "body"?, "response"? }]`
+/// where `response` is `{ "status", "statusText"?, "headers"?, "body"? }` and
+/// both bodies are stored like the request's `body`. Each example keeps
+/// unknown fields of the existing example with the same name.
 pub fn examples_to_raw(
     examples: &[RequestExample],
     existing: Option<&RawValue>,
 ) -> AppResult<String> {
+    let s = |v: &str| Value::String(v.to_string()).to_string();
     let mut old: Vec<Option<Box<RawValue>>> = existing
         .and_then(rawjson::items)
         .unwrap_or_default()
@@ -335,25 +371,70 @@ pub fn examples_to_raw(
             })
             .and_then(Option::take);
         let old_entries = matched.as_deref().and_then(rawjson::entries);
-        let mut entries = vec![(
-            "name".to_string(),
-            Value::String(ex.name.clone()).to_string(),
-        )];
+        let old_field = |key: &str| old_entries.as_ref().and_then(|e| e.get(key));
+        let mut entries = vec![("name".to_string(), s(&ex.name))];
         if !ex.summary.is_empty() {
-            entries.push((
-                "summary".into(),
-                Value::String(ex.summary.clone()).to_string(),
-            ));
+            entries.push(("summary".into(), s(&ex.summary)));
         }
-        let body = body_to_raw(&ex.body, old_entries.as_ref().and_then(|e| e.get("body")))?;
-        entries.push(("body".into(), body.unwrap_or_else(|| "null".into())));
+        if let Some(method) = &ex.method {
+            entries.push(("method".into(), s(&method.trim().to_ascii_uppercase())));
+        }
+        if let Some(url) = &ex.url {
+            entries.push(("url".into(), s(url)));
+        }
+        if let Some(headers) = &ex.headers {
+            entries.push(("headers".into(), key_values_to_raw(headers, old_field("headers"))?));
+        }
+        match body_to_raw(&ex.body, old_field("body"))? {
+            Some(body) => entries.push(("body".into(), body)),
+            // Older files spell an empty body as `null`; keep it that way.
+            None if old_field("body").is_some() => entries.push(("body".into(), "null".into())),
+            None => {}
+        }
+        if let Some(r) = &ex.response {
+            entries.push(("response".into(), response_to_raw(r, old_field("response"))?));
+        }
         parts.push(rawjson::merge_unknown(
             entries,
             matched.as_deref(),
-            &["name", "summary", "body"],
+            EXAMPLE_KEYS,
         ));
     }
     Ok(format!("[{}]", parts.join(",")))
+}
+
+/// A header list as JSON text, keeping unknown fields of existing headers
+/// with the same key.
+fn key_values_to_raw(list: &[KeyValue], existing: Option<&RawValue>) -> AppResult<String> {
+    let items: Vec<Vec<(String, String)>> = to_json(&list)?
+        .as_array()
+        .map(|a| a.iter().map(rawjson::value_entries).collect())
+        .unwrap_or_default();
+    Ok(rawjson::merge_list(
+        &items,
+        existing,
+        "key",
+        crate::model::KEY_VALUE_KEYS,
+    ))
+}
+
+fn response_to_raw(r: &ExampleResponse, existing: Option<&RawValue>) -> AppResult<String> {
+    let old = existing.and_then(rawjson::entries);
+    let old_field = |key: &str| old.as_ref().and_then(|e| e.get(key));
+    let mut entries = vec![("status".to_string(), r.status.to_string())];
+    if !r.status_text.is_empty() {
+        entries.push((
+            "statusText".into(),
+            Value::String(r.status_text.clone()).to_string(),
+        ));
+    }
+    if !r.headers.is_empty() {
+        entries.push(("headers".into(), key_values_to_raw(&r.headers, old_field("headers"))?));
+    }
+    if let Some(body) = body_to_raw(&r.body, old_field("body"))? {
+        entries.push(("body".into(), body));
+    }
+    Ok(rawjson::merge_unknown(entries, existing, RESPONSE_KEYS))
 }
 
 fn examples_from_disk(
@@ -364,19 +445,57 @@ fn examples_from_disk(
         return Ok(vec![]);
     };
     let raw_items = raw.and_then(rawjson::items).unwrap_or_default();
+    let key_values = |v: Option<&Value>, what: &str| -> AppResult<Vec<KeyValue>> {
+        match v {
+            None | Some(Value::Null) => Ok(vec![]),
+            Some(v) => serde_json::from_value(v.clone())
+                .map_err(|e| AppError::InvalidInput(format!("Invalid example {what}: {e}"))),
+        }
+    };
     items
         .iter()
         .enumerate()
         .filter_map(|(i, v)| v.as_object().map(|m| (i, m)))
         .map(|(i, m)| {
-            let raw_body = raw_items
-                .get(i)
-                .and_then(|r| rawjson::entries(r))
-                .and_then(|e| e.get("body").map(|b| b.to_owned()));
+            let raw_entries = raw_items.get(i).and_then(|r| rawjson::entries(r));
+            let raw_of = |key: &str| raw_entries.as_ref().and_then(|e| e.get(key).map(|b| b.to_owned()));
+            let response = match m.get("response") {
+                Some(Value::Object(r)) => {
+                    let raw_response = raw_of("response");
+                    let raw_body = raw_response
+                        .as_deref()
+                        .and_then(rawjson::entries)
+                        .and_then(|e| e.get("body").map(|b| b.to_owned()));
+                    Some(ExampleResponse {
+                        status: r
+                            .get("status")
+                            .and_then(Value::as_u64)
+                            .and_then(|s| u16::try_from(s).ok())
+                            .unwrap_or(200),
+                        status_text: str_field(r, "statusText").unwrap_or_default(),
+                        headers: key_values(r.get("headers"), "response headers")?,
+                        body: body_from_disk(
+                            r.get("body").filter(|b| !b.is_null()),
+                            raw_body.as_deref(),
+                        )?,
+                    })
+                }
+                _ => None,
+            };
             Ok(RequestExample {
                 name: str_field(m, "name").unwrap_or_else(|| "Example".into()),
                 summary: str_field(m, "summary").unwrap_or_default(),
-                body: body_from_disk(m.get("body").filter(|b| !b.is_null()), raw_body.as_deref())?,
+                method: str_field(m, "method").map(|s| s.to_ascii_uppercase()),
+                url: str_field(m, "url"),
+                headers: match m.get("headers") {
+                    None | Some(Value::Null) => None,
+                    v => Some(key_values(v, "headers")?),
+                },
+                body: body_from_disk(
+                    m.get("body").filter(|b| !b.is_null()),
+                    raw_of("body").as_deref(),
+                )?,
+                response,
             })
         })
         .collect()
@@ -1123,5 +1242,104 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(dir.path().join(&rel)).unwrap()).unwrap();
         assert!(v["authentication"].get("x-auth").is_none());
         assert!(v["body"].get("x-body").is_none());
+    }
+    const FULL_EXAMPLE: &str = r#"{
+  "formatVersion": 1,
+  "id": "r1",
+  "name": "Create",
+  "method": "POST",
+  "url": "https://example.com/orders",
+  "examples": [
+    {
+      "name": "Created",
+      "method": "POST",
+      "url": "https://example.com/orders?dry=1",
+      "headers": [
+        {
+          "key": "X-Trace",
+          "value": "1",
+          "x-h": true
+        }
+      ],
+      "body": {
+        "type": "json",
+        "content": {
+          "qty": 1.50
+        }
+      },
+      "response": {
+        "status": 201,
+        "statusText": "Created",
+        "headers": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "type": "json",
+          "content": {
+            "id": 98765432109876543210
+          }
+        },
+        "x-timing": 12
+      }
+    },
+    {
+      "name": "Body only",
+      "body": null
+    }
+  ]
+}
+"#;
+
+    #[test]
+    fn full_examples_round_trip() {
+        let (dir, rel) = setup(FULL_EXAMPLE);
+        let mut doc = read(dir.path(), &rel).unwrap();
+        let ex = &doc.examples[0];
+        assert_eq!(ex.method.as_deref(), Some("POST"));
+        assert_eq!(ex.url.as_deref(), Some("https://example.com/orders?dry=1"));
+        assert_eq!(ex.headers.as_ref().unwrap()[0].key, "X-Trace");
+        let r = ex.response.as_ref().unwrap();
+        assert_eq!((r.status, r.status_text.as_str()), (201, "Created"));
+        assert_eq!(r.headers[0].value, "application/json");
+        let Body::Json { text } = &r.body else { panic!() };
+        assert!(text.contains("98765432109876543210"));
+        let other = &doc.examples[1];
+        assert_eq!((other.method.clone(), other.headers.clone()), (None, None));
+        assert!(other.response.is_none());
+        assert_eq!(other.body, Body::None);
+
+        // Saving without changes leaves the file exactly as it was.
+        let file = || fs::read_to_string(dir.path().join(&rel)).unwrap();
+        save(dir.path(), &rel, &doc).unwrap();
+        assert_eq!(file(), FULL_EXAMPLE);
+
+        // Edits keep unknown fields inside the response and its headers.
+        let r = doc.examples[0].response.as_mut().unwrap();
+        r.status = 400;
+        r.body = Body::Text { text: "bad".into() };
+        doc.examples[0].headers.as_mut().unwrap()[0].value = "2".into();
+        doc.examples.push(RequestExample {
+            name: "New".into(),
+            summary: String::new(),
+            method: None,
+            url: None,
+            headers: None,
+            body: Body::None,
+            response: Some(ExampleResponse {
+                status: 204,
+                ..Default::default()
+            }),
+        });
+        save(dir.path(), &rel, &doc).unwrap();
+        let v: Value = serde_json::from_str(&file()).unwrap();
+        assert_eq!(v["examples"][0]["response"]["status"], 400);
+        assert_eq!(v["examples"][0]["response"]["x-timing"], 12);
+        assert_eq!(v["examples"][0]["response"]["body"]["content"], "bad");
+        assert_eq!(v["examples"][0]["headers"][0]["x-h"], true);
+        assert_eq!(v["examples"][2], serde_json::json!({ "name": "New", "response": { "status": 204 } }));
+        assert_eq!(read(dir.path(), &rel).unwrap().examples, doc.examples);
     }
 }

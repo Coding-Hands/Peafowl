@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Check, Copy, Download, Loader2, Square } from "lucide-react";
+import { BookmarkPlus, Check, Copy, Download, Loader2, Square } from "lucide-react";
 import {
   formatBytes,
   formatDuration,
@@ -165,6 +165,7 @@ function ResponseView({ response, editor, skipped }: { response: HttpResponse; e
           </span>
         )}
         <div className="ml-auto flex items-center gap-1">
+          {editor.filePath && <SaveAsExample path={editor.filePath} />}
           <BodyActions response={response} />
         </div>
       </div>
@@ -235,6 +236,22 @@ function ResponseView({ response, editor, skipped }: { response: HttpResponse; e
           ))}
       </div>
     </div>
+  );
+}
+
+/** Saves the request and this response as a new example of the request. */
+function SaveAsExample({ path }: { path: string }) {
+  const save = useApp((s) => s.saveResponseAsExample);
+  return (
+    <button
+      type="button"
+      onClick={() => void save(path)}
+      title="Save the request and this response as an example of the request"
+      className="flex items-center gap-1 rounded px-1.5 py-0.5 text-muted hover:bg-hover hover:text-fg"
+    >
+      <BookmarkPlus className="size-3.5" />
+      Save as example
+    </button>
   );
 }
 

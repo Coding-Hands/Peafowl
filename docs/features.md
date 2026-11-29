@@ -34,6 +34,13 @@ workspace, see the [workspace format](workspace-format.md).
   written in a fixed order for clean diffs. Unsaved changes are marked on
   tabs, and the app asks before discarding them (closing a tab, switching
   workspace or quitting).
+- Examples: save the request and its response as a named example ("Save as
+  example" on the response), or add one from the request's menu in the tree.
+  Examples are listed under their request in the tree; each shows the
+  request it sent and the response it got, both editable, and "Use in
+  request" copies its method, URL, headers and body into the request.
+  Adding, renaming, duplicating and deleting examples writes the request
+  file straight away; edits inside an example are saved with the request.
 - Scratch requests (`Mod+N`) for quick one-off calls.
 - Generate code for the current request: cURL, JavaScript `fetch`, Python
   `requests`.
@@ -119,7 +126,9 @@ workspace, see the [workspace format](workspace-format.md).
   path parameters become request variables, required query parameters go in
   the URL (optional ones are listed in the request's Docs), header
   parameters become headers, and bodies come from the spec's examples or are
-  generated from the schema. Named examples can be loaded from the Body tab.
+  generated from the schema. The spec's named request body examples and its
+  response examples become request examples (paired by name), listed under
+  the request in the tree.
 - Security schemes map to Basic, Bearer, API key and OAuth 2.0 auth, on the
   collection or per operation, using `{{variables}}` for credentials.
 - Servers set `{{baseUrl}}` and can become environments.

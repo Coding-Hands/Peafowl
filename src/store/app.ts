@@ -9,6 +9,7 @@ import type {
   PanelLayout,
   RecentWorkspace,
   RequestDoc,
+  RequestExample,
   Settings,
   Theme,
   TreeNode,
@@ -17,6 +18,7 @@ import type {
 } from "../lib/types";
 import { ancestorPaths, baseName, findNode } from "../lib/utils";
 import { toCurl } from "../lib/snippets";
+import { exampleFromRequest, exampleFromResponse, responseExampleName, uniqueName } from "../lib/examples";
 import { docKey, isDocDirty, useDocs, type DocKind } from "./docs";
 import { dirtyKeys, isDirty, useEditors } from "./editors";
 import { useRunner } from "./runner";
@@ -33,6 +35,8 @@ export interface Tab {
   kind: TabKind;
   /** File, container or environment path; null for scratch and workspace tabs. */
   path: string | null;
+  /** Request tabs: the index of the example shown instead of the request, if any. */
+  example?: number | null;
 }
 
 export type InteropSource = "postman" | "bruno" | "curl";
@@ -120,6 +124,17 @@ interface AppState {
 
   toggleExpanded: (path: string, open?: boolean) => void;
   openRequest: (path: string) => void;
+  /** Opens a request's tab showing one of its examples. */
+  openExample: (path: string, index: number) => void;
+  /** Switches a request tab from an example back to the request. */
+  closeExample: (path: string) => void;
+  /** Saves the request and its last response as a new example (asks for a name). */
+  saveResponseAsExample: (path: string) => Promise<void>;
+  /** Adds an example of the request as it is now, with a response to fill in. */
+  addExample: (path: string) => Promise<void>;
+  renameExample: (path: string, index: number) => Promise<void>;
+  duplicateExample: (path: string, index: number) => Promise<void>;
+  deleteExample: (path: string, index: number) => Promise<void>;
   openDoc: (kind: DocKind, path: string | null) => void;
   openGit: () => void;
   /** Opens the collection runner for a collection or folder. */
@@ -291,6 +306,53 @@ export const useApp = create<AppState>((set, get) => {
     if (!w) throw { kind: "invalidInput", message: "No workspace is open." } satisfies AppError;
     return w;
   };
+
+  /** The request as the user sees it: the open editor's draft, else the file. */
+  async function currentRequest(path: string): Promise<RequestDoc> {
+    const editor = useEditors.getState().editors[path];
+    return editor?.status === "ready" ? editor.draft : ipc.readRequest(ws().path, path);
+  }
+
+  /**
+   * Changes a request's example list and writes it to the file straight
+   * away (like renaming a tree item), leaving any other unsaved edits to the
+   * request as they are.
+   */
+  async function changeExamples(path: string, change: (list: RequestExample[]) => RequestExample[]) {
+    const workspacePath = ws().path;
+    const onDisk = await ipc.readRequest(workspacePath, path);
+    const saved = await ipc.saveRequest(workspacePath, path, { ...onDisk, examples: change(onDisk.examples) });
+    useEditors.getState().applyExamples(path, change, saved.examples);
+    set({ workspace: await ipc.reloadWorkspace(workspacePath) });
+  }
+
+  const setTabExample = (path: string, example: (current: number | null) => number | null) =>
+    set((s) => ({
+      tabs: s.tabs.map((t) => {
+        if (t.key !== path || t.kind !== "request") return t;
+        const current = t.example ?? null;
+        const next = example(current);
+        return next === current ? t : { ...t, example: next };
+      }),
+    }));
+
+  async function askExampleName(title: string, initial: string, taken: string[], confirmLabel: string) {
+    const name = await get().askName({ title, label: "Name", initial, confirmLabel });
+    return name === null ? null : uniqueName(name, taken);
+  }
+
+  /** Adds `example` (named by the user) to the request and shows it. */
+  async function addNamedExample(path: string, doc: RequestDoc, title: string, build: (name: string) => RequestExample, initial: string) {
+    const taken = doc.examples.map((e) => e.name);
+    const name = await askExampleName(title, uniqueName(initial, taken), taken, "Save");
+    if (!name) return;
+    await run(async () => {
+      const example = build(name);
+      await changeExamples(path, (list) => [...list, example]);
+      const examples = useEditors.getState().editors[path]?.draft.examples ?? doc.examples;
+      get().openExample(path, Math.max(0, examples.length - 1));
+    });
+  }
 
   return {
     settings: null,
@@ -528,6 +590,67 @@ export const useApp = create<AppState>((set, get) => {
         return { expanded };
       });
       openTab({ key: path, kind: "request", path });
+      setTabExample(path, () => null);
+    },
+
+    openExample: (path, index) => {
+      get().openRequest(path);
+      setTabExample(path, () => index);
+    },
+
+    closeExample: (path) => setTabExample(path, () => null),
+
+    saveResponseAsExample: async (path) => {
+      const editor = useEditors.getState().editors[path];
+      const response = editor?.response;
+      if (!editor || editor.status !== "ready" || !response) return;
+      // Name and snapshot the request as it was when the response arrived.
+      const doc = editor.draft;
+      await addNamedExample(path, doc, "Save response as example", (name) => exampleFromResponse(doc, response, name), responseExampleName(response));
+    },
+
+    addExample: async (path) => {
+      let doc: RequestDoc;
+      try {
+        doc = await currentRequest(path);
+      } catch (err) {
+        set({ error: toAppError(err) });
+        return;
+      }
+      await addNamedExample(path, doc, "New example", (name) => exampleFromRequest(doc, name), "Example");
+    },
+
+    renameExample: async (path, index) => {
+      const doc = await currentRequest(path).catch(() => null);
+      const current = doc?.examples[index];
+      if (!doc || !current) return;
+      const taken = doc.examples.filter((_, i) => i !== index).map((e) => e.name);
+      const name = await askExampleName("Rename example", current.name, taken, "Rename");
+      if (!name || name === current.name) return;
+      await run(() => changeExamples(path, (list) => list.map((e, i) => (i === index ? { ...e, name } : e))));
+    },
+
+    duplicateExample: (path, index) =>
+      run(async () => {
+        const doc = await currentRequest(path);
+        const source = doc.examples[index];
+        if (!source) return;
+        const name = uniqueName(`${source.name} copy`, doc.examples.map((e) => e.name));
+        // The copy takes the example as shown, including unsaved edits.
+        await changeExamples(path, (list) => [...list.slice(0, index + 1), { ...source, name }, ...list.slice(index + 1)]);
+        get().openExample(path, index + 1);
+      }),
+
+    deleteExample: async (path, index) => {
+      const doc = await currentRequest(path).catch(() => null);
+      const current = doc?.examples[index];
+      if (!current) return;
+      const ok = await confirmDialog(`Delete the example "${current.name}"? This changes the request file straight away.`, "Delete example", "Delete");
+      if (!ok) return;
+      await run(async () => {
+        await changeExamples(path, (list) => list.filter((_, i) => i !== index));
+        setTabExample(path, (shown) => (shown === null || shown < index ? shown : shown === index ? null : shown - 1));
+      });
     },
 
     openDoc: (kind, path) => openTab({ key: docKey(kind, path), kind, path }),

@@ -4,7 +4,8 @@
 // become test()/vars.set() code) and reports the rest; export writes .bru
 // files and reports what Bruno can't represent.
 
-import type { Auth, Body, KeyValue, MultipartField, OAuth2Config, RequestDoc, Variable } from "../lib/types";
+import type { Auth, Body, KeyValue, MultipartField, OAuth2Config, RequestDoc, RequestExample, Variable } from "../lib/types";
+import { bodyFromText, bodyText, exampleRequest, uniqueName } from "../lib/examples";
 import {
   type CollectionPlan,
   type ExportData,
@@ -35,8 +36,11 @@ export type BruBlock =
   | { name: string; kind: "text"; text: string }
   | { name: string; kind: "list"; items: string[] };
 
-/** Blocks whose content is free text (code, JSON, docs), not key: value pairs. */
-const TEXT_BLOCK = /^(body(:(json|text|xml|graphql|graphql:vars|sparql))?|script:.+|tests|docs)$/;
+/**
+ * Blocks whose content is free text (code, JSON, docs), not key: value
+ * pairs. An `example` block has nested sections and is read separately.
+ */
+const TEXT_BLOCK = /^(body(:(json|text|xml|graphql|graphql:vars|sparql))?|script:.+|tests|docs|example)$/;
 
 const dedent = (line: string) => (line.startsWith("  ") ? line.slice(2) : line.replace(/^\t/, ""));
 
@@ -402,8 +406,127 @@ function importRequestFile(path: string, source: string, notes: Notes): { reques
   r.description = text(blocks, "docs");
   const settings = dict(blocks, "settings");
   if (get(settings, "encodeUrl") === "true") notes.add("The encodeUrl setting isn't supported (URLs are sent as written)");
+  const examples: RequestExample[] = [];
+  for (const b of blocks) {
+    if (b.name !== "example" || b.kind !== "text") continue;
+    const ex = importExample(b.text, r, notes);
+    examples.push({ ...ex, name: uniqueName(ex.name, examples.map((e) => e.name)) });
+  }
+  if (examples.length) r.examples = examples;
   r.source = { format: "bruno", file: path };
   return { request: r, seq };
+}
+
+// --- Examples ----------------------------------------------------------------------------------
+//
+// An `example { … }` block holds `name:`, `description:` and nested
+// `request: { … }` and `response: { … }` sections, indented two spaces per
+// level, with text bodies as `'''`-delimited values:
+//
+//   example {
+//     name: Created
+//     request: {
+//       url: https://api.test/orders
+//       method: post
+//       mode: json
+//       body:json: {
+//         { "qty": 1 }
+//       }
+//     }
+//     response: {
+//       status: {
+//         code: 201
+//         text: Created
+//       }
+//       body: {
+//         type: json
+//         content: '''
+//           { "id": 7 }
+//         '''
+//       }
+//     }
+//   }
+
+interface Section {
+  values: Map<string, string>;
+  /** Nested `name: { … }` sections, as their (outdented) text. */
+  sections: { name: string; text: string }[];
+}
+
+const leading = (line: string) => line.length - line.trimStart().length;
+
+/** Removes the indentation every non-blank line shares. */
+function outdent(lines: string[]): string {
+  const widths = lines.filter((l) => l.trim()).map(leading);
+  const min = widths.length ? Math.min(...widths) : 0;
+  return lines
+    .map((l) => l.slice(Math.min(min, leading(l))))
+    .join("\n")
+    .replace(/^\n+|\n+$/g, "");
+}
+
+/** Reads one level of an example: `key: value`, `key: '''…'''` and `key: { … }` entries. */
+function readSection(text: string): Section {
+  const lines = outdent(text.split("\n")).split("\n");
+  const out: Section = { values: new Map(), sections: [] };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.trim() || leading(line) > 0) continue;
+    const open = /^(.+?):\s*\{\s*$/.exec(line);
+    if (open) {
+      const body: string[] = [];
+      for (i++; i < lines.length && !(leading(lines[i]) === 0 && lines[i].trim() === "}"); i++) body.push(lines[i]);
+      out.sections.push({ name: open[1].trim(), text: outdent(body) });
+      continue;
+    }
+    const pair = /^([^:]+?):\s?(.*)$/.exec(line);
+    if (!pair) continue;
+    if (pair[2].trim() === "'''") {
+      const body: string[] = [];
+      for (i++; i < lines.length && lines[i].trim() !== "'''"; i++) body.push(lines[i]);
+      out.values.set(pair[1].trim(), outdent(body));
+    } else {
+      out.values.set(pair[1].trim(), pair[2].trim());
+    }
+  }
+  return out;
+}
+
+/** Nested sections as ordinary .bru blocks, so the request parsers can read them. */
+const asBlocks = (sections: Section["sections"]): BruBlock[] =>
+  parseBru(sections.map((s) => `${s.name} {\n${indent(s.text)}\n}`).join("\n\n"));
+
+function importExample(source: string, r: PlanRequest, notes: Notes): RequestExample {
+  const top = readSection(source);
+  const ex: RequestExample = { name: top.values.get("name") || "Example", summary: top.values.get("description") ?? "", body: r.body };
+  const req = top.sections.find((s) => s.name === "request");
+  if (req) {
+    const section = readSection(req.text);
+    const blocks = asBlocks(section.sections);
+    const method = section.values.get("method");
+    if (method) ex.method = method.toUpperCase();
+    const url = section.values.get("url");
+    if (url !== undefined) ex.url = url.replace(/(\/):([A-Za-z_][\w.-]*)/g, "$1{{$2}}");
+    ex.headers = kv(dict(blocks, "headers"));
+    ex.body = importBody(section.values.get("mode") ?? "none", blocks, notes);
+  }
+  const res = top.sections.find((s) => s.name === "response");
+  if (res) {
+    const section = readSection(res.text);
+    const part = (name: string) => readSection(section.sections.find((s) => s.name === name)?.text ?? "");
+    const status = part("status");
+    const body = part("body");
+    const headers = kv(dict(asBlocks(section.sections.filter((s) => s.name === "headers")), "headers"));
+    const code = Number(status.values.get("code"));
+    const contentType = headers.find((h) => h.key.toLowerCase() === "content-type")?.value ?? null;
+    ex.response = {
+      status: Number.isInteger(code) && code > 0 && code < 1000 ? code : 200,
+      statusText: status.values.get("text") ?? "",
+      headers,
+      body: bodyFromText(body.values.get("content") ?? "", contentType, body.values.get("type")),
+    };
+  }
+  return ex;
 }
 
 function containerScripts(blocks: BruBlock[], notes: Notes, what: string): Obj | undefined {
@@ -602,19 +725,65 @@ function bodyBlocks(body: Body): { mode: string; blocks: BruBlock[] } {
   }
 }
 
-function requestBru(doc: RequestDoc, seq: number, notes: Notes): string {
-  // Request variables used as whole path segments become Bruno path params.
-  const q = doc.url.search(/[?#]/);
-  const pathPart = q === -1 ? doc.url : doc.url.slice(0, q);
-  const query = q === -1 ? "" : doc.url.slice(q);
+/** Request variables used as whole path segments become Bruno path params (`/:name`). */
+function brunoUrl(raw: string, variables: Variable[]): { url: string; query: string; pathVars: Variable[] } {
+  const q = raw.search(/[?#]/);
+  const pathPart = q === -1 ? raw : raw.slice(0, q);
+  const query = q === -1 ? "" : raw.slice(q);
   const pathVars: Variable[] = [];
   const url =
     pathPart.replace(/\/\{\{\s*([A-Za-z_][\w.-]*)\s*\}\}(?=\/|$)/g, (whole, name: string) => {
-      const v = doc.variables.find((x) => x.name === name && x.enabled !== false);
+      const v = variables.find((x) => x.name === name && x.enabled !== false);
       if (!v) return whole;
       if (!pathVars.includes(v)) pathVars.push(v);
       return `/:${name}`;
     }) + query;
+  return { url, query, pathVars };
+}
+
+/** A block nested inside an example (`name: { … }`), indented two spaces. */
+function nestedBlock(b: BruBlock): string | null {
+  if (b.kind === "text") return b.text.trim() ? `${b.name}: {\n${indent(b.text)}\n}` : null;
+  if (b.kind === "dict") {
+    if (!b.pairs.length) return null;
+    const lines = b.pairs.map((p) => `  ${p.enabled ? "" : "~"}${dictKey(p.key)}: ${p.value.replace(/\r?\n/g, " ")}`);
+    return `${b.name}: {\n${lines.join("\n")}\n}`;
+  }
+  return null;
+}
+
+/** An example as the content of an `example { … }` block (see "Examples" above). */
+function exampleBru(doc: RequestDoc, ex: RequestExample, notes: Notes): string {
+  const sent = exampleRequest(doc, ex);
+  const method = sent.method.toLowerCase();
+  const body = bodyBlocks(sent.body);
+  if (!METHODS.includes(method)) notes.add(`Custom methods aren't supported by Bruno (${sent.method} was exported as GET)`);
+  const request = [
+    `url: ${brunoUrl(sent.url, doc.variables).url}`,
+    `method: ${METHODS.includes(method) ? method : "get"}`,
+    `mode: ${body.mode}`,
+    ...[{ name: "headers", kind: "dict" as const, pairs: pairsOf(sent.headers) }, ...body.blocks]
+      .map(nestedBlock)
+      .filter((b): b is string => b !== null),
+  ];
+  const parts = [`name: ${ex.name.replace(/\r?\n/g, " ")}`];
+  if (ex.summary.trim()) parts.push(`description: ${ex.summary.includes("\n") ? `'''\n${indent(ex.summary)}\n'''` : ex.summary}`);
+  parts.push("", `request: {\n${indent(request.join("\n"))}\n}`);
+  const r = ex.response;
+  if (r) {
+    const response: string[] = [];
+    const headers = nestedBlock({ name: "headers", kind: "dict", pairs: pairsOf(r.headers.map((h) => ({ ...h, enabled: true }))) });
+    if (headers) response.push(headers);
+    response.push(`status: {\n  code: ${r.status}${r.statusText ? `\n  text: ${r.statusText}` : ""}\n}`);
+    const content = bodyText(r.body);
+    if (r.body.type !== "none") response.push(`body: {\n  type: ${r.body.type}\n  content: '''\n${indent(indent(content))}\n  '''\n}`);
+    parts.push("", `response: {\n${indent(response.join("\n\n"))}\n}`);
+  }
+  return parts.join("\n");
+}
+
+function requestBru(doc: RequestDoc, seq: number, notes: Notes): string {
+  const { url, query, pathVars } = brunoUrl(doc.url, doc.variables);
   const otherVars = doc.variables.filter((v) => !pathVars.includes(v));
   const queryPairs: BruPair[] = query.startsWith("?")
     ? query
@@ -634,7 +803,6 @@ function requestBru(doc: RequestDoc, seq: number, notes: Notes): string {
   if (doc.settings.timeoutMs !== undefined || doc.settings.followRedirects === false || doc.settings.verifyTls === false) {
     notes.add("Per-request timeout, redirect and TLS settings aren't exported");
   }
-  if (doc.examples.length) notes.add("Body examples aren't exported");
   const blocks: BruBlock[] = [
     { name: "meta", kind: "dict", pairs: pairsOf([{ key: "name", value: doc.name }, { key: "type", value: doc.body.type === "graphql" ? "graphql" : "http" }, { key: "seq", value: String(seq) }]) },
     {
@@ -651,6 +819,7 @@ function requestBru(doc: RequestDoc, seq: number, notes: Notes): string {
     { name: "script:pre-request", kind: "text", text: scriptForBruno(doc.scripts.preRequest, notes) },
     { name: "script:post-response", kind: "text", text: scriptForBruno(doc.scripts.postResponse, notes) },
     { name: "docs", kind: "text", text: doc.description },
+    ...doc.examples.map((ex): BruBlock => ({ name: "example", kind: "text", text: exampleBru(doc, ex, notes) })),
   ];
   return serializeBru(blocks);
 }

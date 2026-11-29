@@ -39,7 +39,7 @@ const workspace: Workspace = {
   name: "W",
   description: null,
   path: "/ws",
-  collections: [{ kind: "collection", id: null, name: "Shop", path: "collections/Shop", order: null, method: null, url: null, children: [] }],
+  collections: [{ kind: "collection", id: null, name: "Shop", path: "collections/Shop", order: null, method: null, url: null, children: [], examples: [] }],
   environments: [{ name: "Dev", path: "environments/Dev.json" } as Workspace["environments"][number]],
   warnings: [],
 };

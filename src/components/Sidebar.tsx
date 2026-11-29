@@ -14,7 +14,9 @@ import {
 } from "lucide-react";
 import { selectedEnvironment, selectEnvironments, selectWarnings, useApp } from "../store/app";
 import { docKey } from "../store/docs";
-import type { EnvSummary, TreeNode } from "../lib/types";
+import { useEditors } from "../store/editors";
+import type { EnvSummary, ExampleSummary, RequestExample, TreeNode } from "../lib/types";
+import { statusTone } from "../lib/http";
 import { cn, methodClass, methodLabel } from "../lib/utils";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { IconButton } from "./ui";
@@ -58,6 +60,7 @@ function nodeMenu(node: TreeNode): MenuEntry[] {
       ...(isRequest
         ? [
             { label: "Open", onSelect: () => a.openRequest(node.path) },
+            { label: "Add example…", onSelect: () => a.addExample(node.path) },
             { label: "Copy as cURL", onSelect: () => a.copyAsCurl(node.path) },
           ]
         : [
@@ -80,6 +83,18 @@ function nodeMenu(node: TreeNode): MenuEntry[] {
   }
 }
 
+/** Menu entries for one of a request's examples. */
+function exampleMenu(path: string, index: number): MenuEntry[] {
+  const a = useApp.getState();
+  return [
+    { label: "Open", onSelect: () => a.openExample(path, index) },
+    { label: "Rename…", shortcut: "F2", onSelect: () => a.renameExample(path, index) },
+    { label: "Duplicate", onSelect: () => a.duplicateExample(path, index) },
+    { separator: true as const },
+    { label: "Delete", shortcut: "Del", danger: true, onSelect: () => a.deleteExample(path, index) },
+  ];
+}
+
 /**
  * Collection navigation, following the WAI-ARIA tree pattern: Up/Down move,
  * Right expands or enters, Left collapses or goes to the parent, Enter opens,
@@ -95,6 +110,8 @@ function CollectionTree({ openMenu }: { openMenu: (m: MenuState) => void }) {
 
   const showMenu = (node: TreeNode, x: number, y: number) =>
     openMenu({ x, y, entries: nodeMenu(node), label: `${node.name} actions` });
+  const showExampleMenu = (path: string, index: number, name: string, x: number, y: number) =>
+    openMenu({ x, y, entries: exampleMenu(path, index), label: `${name} actions` });
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const items = Array.from(ref.current?.querySelectorAll<HTMLElement>("[data-tree-item]") ?? []);
@@ -110,6 +127,29 @@ function CollectionTree({ openMenu }: { openMenu: (m: MenuState) => void }) {
     };
     const refocus = (p: string) =>
       requestAnimationFrame(() => ref.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(p)}"]`)?.focus());
+
+    // Example rows act on the example; navigation keys fall through below.
+    const exampleOf = current.dataset.exampleOf;
+    if (exampleOf) {
+      const exampleIndex = Number(current.dataset.exampleIndex);
+      if (e.key === "F2") {
+        e.preventDefault();
+        void a.renameExample(exampleOf, exampleIndex);
+        return;
+      }
+      if (e.key === "Delete") {
+        e.preventDefault();
+        void a.deleteExample(exampleOf, exampleIndex);
+        return;
+      }
+      if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+        e.preventDefault();
+        const r = current.getBoundingClientRect();
+        showExampleMenu(exampleOf, exampleIndex, current.dataset.name ?? "Example", r.left + 24, r.bottom);
+        return;
+      }
+      if (e.altKey) return;
+    }
 
     if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
       e.preventDefault();
@@ -146,7 +186,7 @@ function CollectionTree({ openMenu }: { openMenu: (m: MenuState) => void }) {
       case "ArrowRight":
         if (current.getAttribute("aria-expanded") === "false") {
           e.preventDefault();
-          current.click();
+          a.toggleExpanded(path, true);
         } else if (current.getAttribute("aria-expanded") === "true") {
           focus(items[index + 1]);
         }
@@ -154,7 +194,7 @@ function CollectionTree({ openMenu }: { openMenu: (m: MenuState) => void }) {
       case "ArrowLeft": {
         if (current.getAttribute("aria-expanded") === "true") {
           e.preventDefault();
-          current.click();
+          a.toggleExpanded(path, false);
           return;
         }
         const parent = current.dataset.parent;
@@ -230,6 +270,10 @@ function CollectionTree({ openMenu }: { openMenu: (m: MenuState) => void }) {
                 e.preventDefault();
                 showMenu(n, e.clientX, e.clientY);
               }}
+              onExampleMenu={(path, index, name, e) => {
+                e.preventDefault();
+                showExampleMenu(path, index, name, e.clientX, e.clientY);
+              }}
             />
           ))
         )}
@@ -247,22 +291,55 @@ function findIn(nodes: TreeNode[], path: string): TreeNode | null {
   return null;
 }
 
+type ExampleMenuHandler = (path: string, index: number, name: string, e: MouseEvent) => void;
+
+/** The example shown in `path`'s tab when that tab is active (null: the request itself). */
+function useActiveExample(path: string): number | null | undefined {
+  return useApp((s) => (s.activeTab === path ? (s.tabs.find((t) => t.key === path)?.example ?? null) : undefined));
+}
+
+/** A request's examples: live from its open editor, else as last read from disk. */
+function useExamples(node: TreeNode): ExampleSummary[] {
+  const live = useEditors((s) => {
+    const editor = s.editors[node.path];
+    return editor?.status === "ready" ? editor.draft.examples : null;
+  });
+  return live ? live.map(summarize) : node.examples;
+}
+
+const summarize = (ex: RequestExample): ExampleSummary => ({ name: ex.name, status: ex.response?.status ?? null });
+
+const STATUS_CLASSES = {
+  success: "text-ok",
+  redirect: "text-info",
+  client: "text-warn",
+  server: "text-danger",
+  info: "text-muted",
+} as const;
+
 function TreeItem({
   node,
   depth,
   parent,
   onMenu,
+  onExampleMenu,
 }: {
   node: TreeNode;
   depth: number;
   parent: string | null;
   onMenu: (node: TreeNode, e: MouseEvent) => void;
+  onExampleMenu: ExampleMenuHandler;
 }) {
   const expanded = useApp((s) => !!s.expanded[node.path]);
-  const isActive = useApp((s) => s.activeTab === node.path || s.activeTab === docKey("container", node.path));
+  const activeExample = useActiveExample(node.path);
+  const containerActive = useApp((s) => s.activeTab === docKey("container", node.path));
+  const isActive = containerActive || activeExample === null;
   const toggleExpanded = useApp((s) => s.toggleExpanded);
   const openRequest = useApp((s) => s.openRequest);
+  const openExample = useApp((s) => s.openExample);
   const isContainer = node.kind !== "request";
+  const examples = useExamples(node);
+  const expandable = isContainer || examples.length > 0;
 
   return (
     <div role="none">
@@ -273,7 +350,7 @@ function TreeItem({
           data-tree-item
           data-path={node.path}
           data-parent={parent ?? undefined}
-          aria-expanded={isContainer ? expanded : undefined}
+          aria-expanded={expandable ? expanded : undefined}
           aria-selected={isActive}
           aria-level={depth + 1}
           title={node.url ?? node.name}
@@ -305,6 +382,19 @@ function TreeItem({
           )}
           <span className="truncate">{node.name}</span>
         </button>
+        {!isContainer && examples.length > 0 && (
+          // A click on the request opens it, so its examples expand from here.
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={expanded ? `Hide examples of ${node.name}` : `Show examples of ${node.name}`}
+            onClick={() => toggleExpanded(node.path)}
+            style={{ left: 8 + depth * INDENT_PX - 4 }}
+            className="absolute top-1.5 flex size-4 items-center justify-center rounded text-muted hover:bg-raised hover:text-fg"
+          >
+            {expanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+          </button>
+        )}
         <button
           type="button"
           tabIndex={-1}
@@ -323,9 +413,63 @@ function TreeItem({
             </div>
           ) : (
             node.children.map((child) => (
-              <TreeItem key={child.path} node={child} depth={depth + 1} parent={node.path} onMenu={onMenu} />
+              <TreeItem
+                key={child.path}
+                node={child}
+                depth={depth + 1}
+                parent={node.path}
+                onMenu={onMenu}
+                onExampleMenu={onExampleMenu}
+              />
             ))
           )}
+        </div>
+      )}
+      {!isContainer && expanded && examples.length > 0 && (
+        <div role="group" aria-label={`Examples of ${node.name}`}>
+          {examples.map((ex, i) => (
+            <div key={i} className="group relative">
+              <button
+                type="button"
+                role="treeitem"
+                data-tree-item
+                data-path={`${node.path}#example-${i}`}
+                data-parent={node.path}
+                data-example-of={node.path}
+                data-example-index={i}
+                data-name={ex.name}
+                aria-selected={activeExample === i}
+                aria-level={depth + 2}
+                title={ex.status !== null ? `Example with a ${ex.status} response` : "Example"}
+                onClick={() => openExample(node.path, i)}
+                onContextMenu={(e) => onExampleMenu(node.path, i, ex.name, e)}
+                style={{ paddingLeft: 8 + (depth + 1) * INDENT_PX }}
+                className={cn(
+                  "flex h-7 w-full items-center gap-1.5 pr-7 text-left hover:bg-hover",
+                  activeExample === i && "bg-hover text-fg",
+                )}
+              >
+                <span
+                  className={cn(
+                    "w-10 shrink-0 text-right font-mono text-[10px] font-semibold",
+                    ex.status !== null ? STATUS_CLASSES[statusTone(ex.status)] : "text-muted",
+                  )}
+                >
+                  {ex.status ?? "e.g."}
+                </span>
+                <span className="truncate">{ex.name}</span>
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label={`${ex.name} actions`}
+                onClick={(e) => onExampleMenu(node.path, i, ex.name, e)}
+                className="absolute top-1 right-1 hidden size-5 items-center justify-center rounded text-muted group-hover:flex hover:bg-raised hover:text-fg"
+              >
+                <MoreHorizontal className="size-3.5" />
+              </button>
+            </div>
+          ))}
         </div>
       )}
     </div>

@@ -23,6 +23,8 @@ import {
   str,
 } from "./plan";
 
+import { bodyFromText, bodyText, exampleRequest, uniqueName } from "../lib/examples";
+
 export const POSTMAN_SCHEMA = "https://schema.getpostman.com/json/collection/v2.1.0/collection.json";
 
 export type PostmanImport =
@@ -188,14 +190,47 @@ function events(v: unknown): [string, string] {
 
 const DYNAMIC = /\{\{\s*(\$[A-Za-z]+)\s*\}\}/g;
 
+const importHeaders = (v: unknown): KeyValue[] =>
+  arr(v)
+    .filter(isObj)
+    .filter((h) => str(h.key).trim())
+    .map((h) => ({ key: str(h.key), value: str(h.value), ...(h.disabled === true ? { enabled: false } : {}) }));
+
+/** A saved response ("example") and the request it was saved from. */
+function importExample(resp: Obj, r: PlanRequest, notes: Notes): RequestExample {
+  const ex: RequestExample = { name: str(resp.name) || "Example", summary: "", body: r.body };
+  const orig = isObj(resp.originalRequest) ? resp.originalRequest : null;
+  // What the saved request leaves out follows the request.
+  if (orig) {
+    if (str(orig.method)) ex.method = str(orig.method).toUpperCase();
+    if (orig.url !== undefined && orig.url !== null && orig.url !== "") {
+      // Path variables the example gives its own value keep that value.
+      const { url, variables } = importUrl(orig.url, notes);
+      ex.url = variables.reduce((u, v) => {
+        const own = r.variables.find((x) => x.name === v.name)?.value ?? "";
+        return v.value && v.value !== own ? u.split(`{{${v.name}}}`).join(v.value) : u;
+      }, url);
+    }
+    if (Array.isArray(orig.header)) ex.headers = importHeaders(orig.header);
+    ex.body = importBody(orig.body, ex.headers ?? r.headers, notes);
+  }
+  const code = Number(resp.code);
+  const headers = Array.isArray(resp.header) ? importHeaders(resp.header) : [];
+  const contentType = headers.find((h) => h.key.toLowerCase() === "content-type")?.value ?? null;
+  ex.response = {
+    status: Number.isInteger(code) && code > 0 && code < 1000 ? code : 200,
+    statusText: str(resp.status),
+    headers,
+    body: bodyFromText(str(resp.body), contentType, str(resp._postman_previewlanguage) || undefined),
+  };
+  return ex;
+}
+
 function importRequest(item: Obj, notes: Notes): PlanRequest {
   const r = newRequest(str(item.name) || "Request");
   const req = isObj(item.request) ? item.request : { url: item.request };
   r.method = (str(req.method) || "GET").toUpperCase();
-  r.headers = arr(req.header)
-    .filter(isObj)
-    .filter((h) => str(h.key).trim())
-    .map((h) => ({ key: str(h.key), value: str(h.value), ...(h.disabled === true ? { enabled: false } : {}) }));
+  r.headers = importHeaders(req.header);
   const { url, variables } = importUrl(req.url, notes);
   r.url = url;
   r.variables = [...variables, ...importVariables(item.variable).filter((v) => !variables.some((x) => x.name === v.name))];
@@ -208,15 +243,12 @@ function importRequest(item: Obj, notes: Notes): PlanRequest {
   if (ppb.followRedirects === false) r.settings.followRedirects = false;
   if (ppb.strictSSL === false) r.settings.verifyTls = false;
 
-  const responses = arr(item.response).filter(isObj);
   const examples: RequestExample[] = [];
-  for (const resp of responses) {
-    const orig = isObj(resp.originalRequest) ? resp.originalRequest : null;
-    const body = orig ? importBody(orig.body, r.headers, notes) : ({ type: "none" } as Body);
-    if (body.type !== "none") examples.push({ name: str(resp.name) || "Example", summary: "", body });
+  for (const resp of arr(item.response).filter(isObj)) {
+    const ex = importExample(resp, r, notes);
+    examples.push({ ...ex, name: uniqueName(ex.name, examples.map((e) => e.name)) });
   }
   if (examples.length) r.examples = examples;
-  if (responses.length) notes.add("Saved example responses aren't supported; request bodies from examples were kept as body examples");
 
   const text = JSON.stringify([r.url, r.headers, r.body]);
   for (const m of text.matchAll(DYNAMIC)) notes.add(`Postman dynamic variable {{${m[1]}}} isn't supported`);
@@ -418,7 +450,7 @@ function scriptEvents(pre: string, post: string, notes: Notes): Obj[] | undefine
 }
 
 /** A request variable used as a whole path segment becomes a Postman path variable. */
-function splitPathVars(doc: RequestDoc): { url: string; pathVars: Variable[]; others: Variable[] } {
+function splitPathVars(doc: Pick<RequestDoc, "url" | "variables">): { url: string; pathVars: Variable[]; others: Variable[] } {
   const q = doc.url.search(/[?#]/);
   const pathPart = q === -1 ? doc.url : doc.url.slice(0, q);
   const pathVars: Variable[] = [];
@@ -431,24 +463,57 @@ function splitPathVars(doc: RequestDoc): { url: string; pathVars: Variable[]; ot
   return { url: converted + (q === -1 ? "" : doc.url.slice(q)), pathVars, others: doc.variables.filter((v) => !pathVars.includes(v)) };
 }
 
+/** The request's headers after the inherited ones it doesn't override. */
+function withInherited(inherited: KeyValue[], own: KeyValue[]): KeyValue[] {
+  const names = new Set(own.filter((h) => h.enabled !== false).map((h) => h.key.toLowerCase()));
+  return [...inherited.filter((h) => !names.has(h.key.toLowerCase())), ...own];
+}
+
+function requestObject(method: string, headers: KeyValue[], url: Obj, body: Body): Obj {
+  const request: Obj = {
+    method: method.toUpperCase(),
+    header: headers.map((h) => ({ key: h.key, value: h.value, ...(h.enabled === false ? { disabled: true } : {}) })),
+    url,
+  };
+  const exported = exportBody(body);
+  if (exported) request.body = exported;
+  return request;
+}
+
+const PREVIEW_LANGUAGE: Partial<Record<Body["type"], string>> = { json: "json", xml: "xml", text: "text" };
+
+/** An example as a Postman saved response, with the request it was saved from. */
+function exportExample(doc: RequestDoc, ex: RequestExample, inherited: KeyValue[]): Obj {
+  const sent = exampleRequest(doc, ex);
+  const { url, pathVars } = splitPathVars({ url: sent.url, variables: doc.variables });
+  const out: Obj = {
+    name: ex.name,
+    originalRequest: requestObject(sent.method, withInherited(inherited, sent.headers), postmanUrl(url, pathVars), sent.body),
+  };
+  const r = ex.response;
+  if (r) {
+    out.status = r.statusText;
+    out.code = r.status;
+    const language = PREVIEW_LANGUAGE[r.body.type];
+    if (language) out._postman_previewlanguage = language;
+    out.header = r.headers.filter((h) => h.key.trim()).map((h) => ({ key: h.key, value: h.value }));
+    out.cookie = [];
+    out.body = bodyText(r.body);
+  }
+  return out;
+}
+
 function exportRequest(doc: RequestDoc, inherited: KeyValue[], notes: Notes): Obj {
   const { url, pathVars, others } = splitPathVars(doc);
   if (others.length) notes.add("Request variables (other than path parameters) aren't supported by Postman and were not exported");
   if (doc.settings.timeoutMs !== undefined) notes.add("Per-request timeouts aren't supported by Postman");
-  if (doc.examples.length) notes.add("Body examples aren't exported");
-  const own = new Set(doc.headers.filter((h) => h.enabled !== false).map((h) => h.key.toLowerCase()));
-  const headers = [...inherited.filter((h) => !own.has(h.key.toLowerCase())), ...doc.headers];
-  const request: Obj = {
-    method: doc.method.toUpperCase(),
-    header: headers.map((h) => ({ key: h.key, value: h.value, ...(h.enabled === false ? { disabled: true } : {}) })),
-    url: postmanUrl(url, pathVars),
-  };
-  const body = exportBody(doc.body);
-  if (body) request.body = body;
+  const request: Obj = requestObject(doc.method, withInherited(inherited, doc.headers), postmanUrl(url, pathVars), doc.body);
   const auth = exportAuth(doc.auth, notes);
   if (auth) request.auth = auth;
   if (doc.description.trim()) request.description = doc.description;
-  const item: Obj = { name: doc.name, request, response: [] };
+  const response = doc.examples.map((ex) => exportExample(doc, ex, inherited));
+  if (doc.examples.some((ex) => ex.summary.trim())) notes.add("Example summaries aren't supported by Postman and were not exported");
+  const item: Obj = { name: doc.name, request, response };
   const ev = scriptEvents(doc.scripts.preRequest, doc.scripts.postResponse, notes);
   if (ev) item.event = ev;
   const ppb: Obj = {};

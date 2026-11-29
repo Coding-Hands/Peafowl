@@ -15,7 +15,8 @@ Design goals:
 - **No secret values** in tracked files.
 - **Lossless**: when the app saves a file, everything it doesn't change is
   written back exactly as it was. Keys it doesn't know are kept, at the top
-  level and inside headers, variables, auth, bodies, examples and settings,
+  level and inside headers, variables, auth, bodies, examples (and their
+  responses) and settings,
   and numbers are never rounded.
 
 ## Layout
@@ -129,7 +130,7 @@ Creating a workspace in the app writes the manifest and empty
 | `headers` | KeyValue[] | Request headers. |
 | `authentication` | Auth | Absent means inherit from the folder or collection. |
 | `body` | Body | Absent means no body. For WebSocket requests, the message to send. |
-| `examples` | Example[] | Named example bodies (for example from OpenAPI). |
+| `examples` | Example[] | Saved examples: the request as sent and, optionally, its response. |
 | `variables` | Variable[] | Request variables. |
 | `scripts` | Scripts | Pre-request and post-response scripts. |
 | `settings` | Settings | Per-request options. |
@@ -197,13 +198,33 @@ workspace.
   ]
 },
 "examples": [
-  { "name": "Minimal", "summary": "Only required fields", "body": { "type": "json", "content": { "name": "Mug" } } }
+  { "name": "Minimal", "summary": "Only required fields", "body": { "type": "json", "content": { "name": "Mug" } } },
+  {
+    "name": "201 Created",
+    "method": "POST",
+    "url": "{{baseUrl}}/products",
+    "headers": [{ "key": "Content-Type", "value": "application/json" }],
+    "body": { "type": "json", "content": { "name": "Mug" } },
+    "response": {
+      "status": 201,
+      "statusText": "Created",
+      "headers": [{ "key": "Location", "value": "/products/7" }],
+      "body": { "type": "json", "content": { "id": 7, "name": "Mug" } }
+    }
+  }
 ],
 "settings": { "timeoutMs": 5000, "followRedirects": false, "verifyTls": false }
 ```
 
 - Scripts are stored one array element per line so diffs stay readable;
   see the [scripting API](scripting.md).
+- Each example has a `name` (unique within the request) and optionally a
+  `summary`, the `method`, `url`, `headers` and `body` it sent, and the
+  `response` it got. A missing `method`, `url` or `headers` means the
+  request's own; examples imported from OpenAPI don't store them.
+  `response` has a `status` and optionally `statusText`, `headers` and a
+  `body`. Both bodies use the same shape as the request's `body`; a response
+  body is `json`, `xml` or `text`.
 - `settings` keys are all optional: `timeoutMs` (default 30000; `0` means
   no timeout), `followRedirects` (default `true`, up to 10 redirects),
   `verifyTls` (default `true`).

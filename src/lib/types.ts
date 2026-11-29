@@ -120,6 +120,15 @@ export interface TreeNode {
   method: string | null;
   url: string | null;
   children: TreeNode[];
+  /** A request's saved examples, in file order (empty for containers). */
+  examples: ExampleSummary[];
+}
+
+/** What the tree shows for a request's example. */
+export interface ExampleSummary {
+  name: string;
+  /** The saved response's status, if it has one. */
+  status: number | null;
 }
 
 export interface WorkspaceWarning {
@@ -338,7 +347,7 @@ export interface RequestDoc {
   url: string;
   headers: KeyValue[];
   body: Body;
-  /** Named example bodies (e.g. imported from OpenAPI). */
+  /** Saved examples: a request snapshot and optionally its response. */
   examples: RequestExample[];
   auth: Auth;
   variables: Variable[];
@@ -352,9 +361,25 @@ export interface Scripts {
   postResponse: string;
 }
 
+/**
+ * A saved example of a request: what was sent and, optionally, the response
+ * that came back. Examples imported from OpenAPI may hold only a body; a
+ * missing method, URL or headers means the request's own.
+ */
 export interface RequestExample {
   name: string;
   summary: string;
+  method?: string | null;
+  url?: string | null;
+  headers?: KeyValue[] | null;
+  body: Body;
+  response?: ExampleResponse | null;
+}
+
+export interface ExampleResponse {
+  status: number;
+  statusText: string;
+  headers: KeyValue[];
   body: Body;
 }
 

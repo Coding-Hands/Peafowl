@@ -105,6 +105,7 @@ describe("App", () => {
               method: null,
               url: null,
               children: [],
+              examples: [],
             },
           ],
           environments: [],

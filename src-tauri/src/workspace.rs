@@ -68,6 +68,8 @@ struct ItemIn {
     method: Option<String>,
     url: Option<String>,
     protocol: Option<String>,
+    /// Read leniently: a malformed list only hides the examples in the tree.
+    examples: Option<serde_json::Value>,
 }
 
 // ---------------------------------------------------------------------------
@@ -96,6 +98,40 @@ pub struct TreeNode {
     pub method: Option<String>,
     pub url: Option<String>,
     pub children: Vec<TreeNode>,
+    /// A request's saved examples, in file order.
+    pub examples: Vec<ExampleSummary>,
+}
+
+/// What the tree shows for a request's example.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExampleSummary {
+    pub name: String,
+    /// The saved response's status, if it has one.
+    pub status: Option<u16>,
+}
+
+fn example_summaries(value: Option<&serde_json::Value>) -> Vec<ExampleSummary> {
+    let Some(serde_json::Value::Array(items)) = value else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|v| v.as_object())
+        .map(|m| ExampleSummary {
+            name: m
+                .get("name")
+                .and_then(|n| n.as_str())
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or("Example")
+                .to_string(),
+            status: m
+                .get("response")
+                .and_then(|r| r.get("status"))
+                .and_then(|s| s.as_u64())
+                .and_then(|s| u16::try_from(s).ok()),
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -297,6 +333,7 @@ impl Loader {
             method: None,
             url: None,
             children,
+            examples: Vec::new(),
         }
     }
 
@@ -316,6 +353,7 @@ impl Loader {
             },
             url: item.url,
             children: Vec::new(),
+            examples: example_summaries(item.examples.as_ref()),
         }
     }
 
@@ -482,7 +520,8 @@ mod tests {
         );
         write(
             &r.join("collections/Orders/CreateOrder.request.json"),
-            r#"{ "id": "r-create", "name": "Create Order", "order": 2000, "method": "post", "url": "{{base_url}}/api/orders" }"#,
+            r#"{ "id": "r-create", "name": "Create Order", "order": 2000, "method": "post", "url": "{{base_url}}/api/orders",
+                "examples": [{ "name": "Created", "response": { "status": 201 } }, { "name": "" }, "junk"] }"#,
         );
         write(
             &r.join("collections/Orders/GetOrders.request.json"),
@@ -520,6 +559,8 @@ mod tests {
         let create = &orders.children[1];
         assert_eq!(create.kind, NodeKind::Request);
         assert_eq!(create.method.as_deref(), Some("POST"));
+        let examples: Vec<_> = create.examples.iter().map(|e| (e.name.as_str(), e.status)).collect();
+        assert_eq!(examples, [("Created", Some(201)), ("Example", None)]);
         assert_eq!(create.path, "collections/Orders/CreateOrder.request.json");
 
         let admin = &orders.children[2];

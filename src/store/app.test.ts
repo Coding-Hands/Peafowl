@@ -54,6 +54,7 @@ const request = (path: string) => ({
   method: "GET",
   url: null,
   children: [],
+  examples: [],
 });
 
 const workspace = (path = "/ws", requests = ["collections/A/one.request.json", "collections/A/two.request.json"]): Workspace => ({
@@ -71,6 +72,7 @@ const workspace = (path = "/ws", requests = ["collections/A/one.request.json", "
       method: null,
       url: null,
       children: requests.map(request),
+      examples: [],
     },
   ],
   environments: [{ id: "e1", name: "Dev", path: "environments/Dev.json" }],
@@ -409,5 +411,97 @@ describe("environments, tree operations and docs", () => {
 
     useApp.getState().closeTab("environment:environments/Dev.json");
     expect(useApp.getState().pendingClose).toBe("environment:environments/Dev.json");
+  });
+});
+
+describe("examples", () => {
+  const response = {
+    responseId: "x",
+    status: 201,
+    statusText: "Created",
+    httpVersion: "HTTP/1.1",
+    headers: [{ name: "Content-Type", value: "application/json" }],
+    contentType: "application/json",
+    body: { kind: "text" as const, text: '{"id":7}' },
+    size: 8,
+    timing: { ttfbMs: 1, totalMs: 2 },
+    url: "https://x",
+    redirected: false,
+    requestUrl: "https://x",
+    streamed: false,
+  };
+  const example = (name: string, status = 200) => ({
+    name,
+    summary: "",
+    method: "GET",
+    url: "https://x",
+    headers: [],
+    body: { type: "none" as const },
+    response: { status, statusText: "", headers: [], body: { type: "none" as const } },
+  });
+
+  /** saveRequest echoes what it was given, like a save that changes nothing. */
+  function echoSaves() {
+    ipcMock.saveRequest.mockImplementation(async (_ws: string, _path: string, d: unknown) => structuredClone(d));
+    ipcMock.reloadWorkspace.mockResolvedValue(workspace());
+  }
+
+  it("saves a response as an example at once, leaving other unsaved edits unsaved", async () => {
+    await openOne({ dirty: true });
+    useEditors.setState((s) => ({ editors: { ...s.editors, [ONE]: { ...s.editors[ONE], response } } }));
+    echoSaves();
+
+    const saving = useApp.getState().saveResponseAsExample(ONE);
+    expect(useApp.getState().namePrompt?.initial).toBe("201 Created");
+    useApp.getState().namePrompt!.resolve("Created");
+    await saving;
+
+    const written = ipcMock.saveRequest.mock.calls[0][2];
+    expect(written.url).toBe("https://x"); // the request on disk, not the draft
+    expect(written.examples).toHaveLength(1);
+    expect(written.examples[0]).toMatchObject({
+      name: "Created",
+      url: "https://changed", // the request as it was sent
+      response: { status: 201, headers: [{ key: "Content-Type", value: "application/json" }], body: { type: "json", text: '{\n  "id": 7\n}' } },
+    });
+    const editor = useEditors.getState().editors[ONE];
+    expect(editor.saved.examples).toEqual(written.examples);
+    expect(editor.draft.examples).toEqual(written.examples);
+    expect(editor.draft.url).toBe("https://changed");
+    expect(useApp.getState().tabs[0].example).toBe(0);
+  });
+
+  it("renaming one example keeps unsaved edits to another", async () => {
+    useApp.setState({ workspace: workspace() });
+    ipcMock.readRequest.mockResolvedValue({ ...doc(), examples: [example("A"), example("B")] });
+    useApp.getState().openRequest(ONE);
+    await useEditors.getState().openFile(ONE, "/ws", ONE);
+    useEditors.getState().update(ONE, (d) => ({ ...d, examples: d.examples.map((e, i) => (i === 1 ? { ...e, summary: "edited" } : e)) }));
+    echoSaves();
+
+    const renaming = useApp.getState().renameExample(ONE, 0);
+    await vi.waitFor(() => expect(useApp.getState().namePrompt).not.toBeNull());
+    useApp.getState().namePrompt!.resolve("B"); // taken: becomes "B 2"
+    await renaming;
+
+    const editor = useEditors.getState().editors[ONE];
+    expect(editor.saved.examples.map((e) => [e.name, e.summary])).toEqual([["B 2", ""], ["B", ""]]);
+    expect(editor.draft.examples.map((e) => [e.name, e.summary])).toEqual([["B 2", ""], ["B", "edited"]]);
+  });
+
+  it("deleting an example keeps the tab on the example it was showing", async () => {
+    useApp.setState({ workspace: workspace() });
+    ipcMock.readRequest.mockResolvedValue({ ...doc(), examples: [example("A"), example("B")] });
+    useApp.getState().openExample(ONE, 1);
+    await useEditors.getState().openFile(ONE, "/ws", ONE);
+    confirmMock.mockResolvedValue(true);
+    echoSaves();
+
+    await useApp.getState().deleteExample(ONE, 0);
+    expect(ipcMock.saveRequest.mock.calls[0][2].examples.map((e: { name: string }) => e.name)).toEqual(["B"]);
+    expect(useApp.getState().tabs[0].example).toBe(0);
+
+    await useApp.getState().deleteExample(ONE, 0);
+    expect(useApp.getState().tabs[0].example).toBeNull();
   });
 });

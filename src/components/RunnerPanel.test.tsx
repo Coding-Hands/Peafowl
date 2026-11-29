@@ -22,7 +22,7 @@ const { ScriptsSection } = await import("./ScriptsEditor");
 const { useApp } = await import("../store/app");
 const { useRunner } = await import("../store/runner");
 
-const req = (name: string, path: string): TreeNode => ({ kind: "request", id: null, name, path, order: null, method: "GET", url: "", children: [] });
+const req = (name: string, path: string): TreeNode => ({ kind: "request", id: null, name, path, order: null, method: "GET", url: "", children: [], examples: [] });
 const collection: TreeNode = {
   kind: "collection",
   id: null,
@@ -31,9 +31,10 @@ const collection: TreeNode = {
   order: null,
   method: null,
   url: null,
+  examples: [],
   children: [
     req("Login", "collections/Shop/Login.request.json"),
-    { kind: "folder", id: null, name: "Orders", path: "collections/Shop/Orders", order: null, method: null, url: null, children: [req("List", "collections/Shop/Orders/List.request.json")] },
+    { kind: "folder", id: null, name: "Orders", path: "collections/Shop/Orders", order: null, method: null, url: null, children: [req("List", "collections/Shop/Orders/List.request.json")], examples: [] },
   ],
 };
 

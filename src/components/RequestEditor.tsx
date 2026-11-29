@@ -472,7 +472,7 @@ function AutoHeaders({ doc }: { doc: RequestDoc }) {
   );
 }
 
-function BodyEditor({
+export function BodyEditor({
   body,
   examples,
   onChange,
@@ -660,7 +660,7 @@ function MessageEditor({ tabKey, editor, onChange }: { tabKey: string; editor: E
   );
 }
 
-function TextBody({
+export function TextBody({
   body,
   onChange,
 }: {
