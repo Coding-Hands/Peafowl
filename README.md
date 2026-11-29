@@ -131,7 +131,7 @@ You need Node.js 22.12+, pnpm 10, Rust (stable) and the
 [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your OS.
 
 ```sh
-git clone https://github.com/Coding-Hands/Peafowl.git
+git clone https://github.com/peafowl-dev/Peafowl.git
 cd Peafowl
 pnpm install
 pnpm tauri dev      # run with hot reload

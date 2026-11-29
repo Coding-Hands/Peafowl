@@ -5,7 +5,7 @@
 Please **don't open a public issue** for security problems. Report them
 privately through GitHub:
 **Security → Report a vulnerability** on this repository
-([direct link](https://github.com/Coding-Hands/Peafowl/security/advisories/new)).
+([direct link](https://github.com/peafowl-dev/Peafowl/security/advisories/new)).
 
 Include what you found, how to reproduce it, and the impact you expect.
 We'll acknowledge the report within a few days, keep you updated while we

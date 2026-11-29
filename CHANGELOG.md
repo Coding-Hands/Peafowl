@@ -54,5 +54,5 @@ First public beta.
   version in Settings, and a **Report an issue** button in Settings that
   opens the GitHub issue tracker.
 
-[Unreleased]: https://github.com/Coding-Hands/Peafowl/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/Coding-Hands/Peafowl/releases/tag/v0.1.0
+[Unreleased]: https://github.com/peafowl-dev/Peafowl/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/peafowl-dev/Peafowl/releases/tag/v0.1.0
