@@ -18,12 +18,19 @@ Rust dependencies and a licence list for the npm dependencies.
 ## Before the first public release
 
 - [ ] Check that "Peafowl" is available as a trademark for software
-      ([plan §14](design/plan.md#14-licensing-and-distribution); e.g. USPTO and EUIPO, classes 9 and 42), and register
-      `peafowl.dev` and the GitHub organisation.
+      ([plan §14](design/plan.md#14-licensing-and-distribution); e.g. USPTO and EUIPO, classes 9 and 42).
 - [ ] Set up the secrets below. Without them the workflow still builds, but
       installers are unsigned and the app can't update itself.
 - [ ] Review third-party notices from the SBOM and licence list.
-- [ ] Set up the `conduct@peafowl.dev` address named in CODE_OF_CONDUCT.md.
+- [ ] Once there's a dedicated reporting address, put it in
+      CODE_OF_CONDUCT.md (it currently points to the maintainers' GitHub
+      profiles).
+
+## Later, if the project gets traction
+
+- [ ] Register `peafowl.dev`, set it as `homepage` in `package.json` and
+      `src-tauri/Cargo.toml` and as the repository website, and set up
+      `conduct@peafowl.dev` for CODE_OF_CONDUCT.md.
 - [ ] In the repository settings, enable private vulnerability reporting
       (SECURITY.md relies on it) and Dependabot alerts.
 

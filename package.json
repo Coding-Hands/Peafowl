@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "description": "Open-source, local-first API client that keeps your collections in Git",
   "license": "MIT",
-  "homepage": "https://peafowl.dev",
+  "homepage": "https://github.com/peafowl-dev/Peafowl",
   "repository": {
     "type": "git",
     "url": "https://github.com/peafowl-dev/Peafowl.git"

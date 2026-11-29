@@ -9,7 +9,11 @@ tolerated in issues, pull requests, discussions or any other project space.
 
 ## Reporting
 
-If you experience or witness unacceptable behaviour, contact the
-maintainers at **conduct@peafowl.dev**. Reports are handled confidentially.
+If you experience or witness unacceptable behaviour, contact a maintainer
+of the [peafowl-dev organisation](https://github.com/peafowl-dev) through
+the contact details on their GitHub profile, and ask for a private
+channel. Please don't post the details in a public issue. Reports are
+handled confidentially. (A dedicated reporting address will be added
+later.)
 Maintainers who don't follow the code of conduct may be removed from the
 project.
