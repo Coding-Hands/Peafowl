@@ -7,6 +7,47 @@ notes of the GitHub release, so paste each entry there too.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
+### Added
+
+- **Remotes:** add, rename, change the URL of and remove Git remotes from
+  the Source control tab ("Add remote…" when there is none, the cloud
+  button, or the command palette). A new branch is published on its first
+  push, and with several remotes you choose where. A branch can start
+  tracking a remote branch of the same name, and fetch updates every remote.
+- **Branches:** rename and delete branches (unmerged ones only after
+  confirming), merge another branch into the current one, check out a remote
+  branch as a local tracking branch, and delete a branch on the remote. Each
+  branch shows what it tracks and how far ahead or behind it is.
+- **Stash:** set all changes aside (including new files) and restore, apply
+  or drop them later. When local changes block a branch switch or merge, the
+  error offers to stash them.
+- **Amend** the last commit until it's pushed.
+- **History:** click a commit to see its details and changes, and load older
+  commits on demand.
+- **Conflict resolution:** keep your version or theirs, open the file in
+  your editor, or mark it resolved. Marking resolved is refused while the
+  file still has conflict markers or isn't valid JSON.
+- **SSH key passphrases** can be saved in Settings (in the OS credential
+  store) for keys that aren't in ssh-agent.
+- **Inline variables:** `{{variables}}` are highlighted in the URL bar,
+  params, headers, form and auth fields, with undefined ones in amber.
+  Hovering one shows where its value comes from; environment and request
+  variables can be edited in place, and an undefined variable can be added
+  to the selected environment or the request.
+
+### Changed
+
+- Remote URLs with a password or token in them are refused; add the token
+  in Settings instead.
+- Switching to a remote branch no longer depends on Git guessing the remote,
+  so it works when several remotes have a branch with the same name.
+
+### Fixed
+
+- Error hints now tell an unknown SSH host apart from a rejected key.
+
 ## [0.1.0] - 2026-11-29
 
 First public beta.
@@ -54,5 +95,6 @@ First public beta.
   version in Settings, and a **Report an issue** button in Settings that
   opens the GitHub issue tracker.
 
-[Unreleased]: https://github.com/Coding-Hands/Peafowl/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Coding-Hands/Peafowl/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Coding-Hands/Peafowl/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Coding-Hands/Peafowl/releases/tag/v0.1.0
