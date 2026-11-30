@@ -1,10 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Archive,
   ArchiveRestore,
   ArrowDown,
   ArrowUp,
   Cloud,
+  CloudUpload,
   Check,
   Copy,
   ExternalLink,
@@ -168,7 +169,7 @@ function Toolbar({ repo }: { repo: RepoInfo }) {
     useGit.getState();
   const askName = useApp((s) => s.askName);
   const st = repo.status;
-  const network = busy === "fetch" || busy === "pull" || busy === "push";
+  const network = busy === "fetch" || busy === "pull" || busy === "push" || busy === "sync";
   const current = repo.branches.current ?? "";
   const hasRemote = repo.remotes.length > 0;
   // A branch with the same name on a remote that this branch could track (enables Pull).
@@ -255,12 +256,13 @@ function Toolbar({ repo }: { repo: RepoInfo }) {
           </button>
         </span>
       )}
-      <div className="ml-auto flex items-center gap-1.5">
+      {/* Next to the branch they act on, and above the commit box, rather than across the diff pane. */}
+      <div className="flex items-center gap-1.5">
         {network ? (
           <>
             <Button disabled>
               <Loader2 className="size-3.5 animate-spin" />
-              {busy === "fetch" ? "Fetching…" : busy === "pull" ? "Pulling…" : "Pushing…"}
+              {busy === "fetch" ? "Fetching…" : busy === "pull" ? "Pulling…" : busy === "sync" ? "Syncing…" : "Pushing…"}
             </Button>
             <Button onClick={cancel}>
               <Square className="size-3.5" /> Cancel
@@ -283,6 +285,8 @@ function Toolbar({ repo }: { repo: RepoInfo }) {
             </Button>
           </>
         )}
+      </div>
+      <div className="ml-auto flex items-center gap-1.5">
         <IconButton label="Remotes" onClick={() => setRemotesOpen(true)}>
           <Cloud className="size-4" />
         </IconButton>
@@ -389,7 +393,12 @@ function ChangesColumn({ repo }: { repo: RepoInfo }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-auto">
-      <CommitBox repo={repo} stagedCount={staged.length} />
+      <CommitBox
+        repo={repo}
+        stagedCount={staged.length}
+        unstaged={unstaged.map((f) => f.path)}
+        hasConflicts={conflicted.length > 0}
+      />
       <div className="flex items-center gap-2 px-3 pb-1">
         <label className="flex flex-1 items-center gap-1.5 text-xs text-muted">
           <input type="checkbox" checked={allFiles} onChange={(e) => void setAllFiles(e.target.checked)} className="accent-[var(--accent)]" />
@@ -651,10 +660,26 @@ function FileGroup({
   );
 }
 
-function CommitBox({ repo, stagedCount }: { repo: RepoInfo; stagedCount: number }) {
+function CommitBox({
+  repo,
+  stagedCount,
+  unstaged,
+  hasConflicts,
+}: {
+  repo: RepoInfo;
+  stagedCount: number;
+  /** Paths of the unstaged changes listed below (this workspace, or the whole repository). */
+  unstaged: string[];
+  hasConflicts: boolean;
+}) {
   const [message, setMessage] = useState("");
   const [amend, setAmend] = useState(false);
+  const [needMessage, setNeedMessage] = useState(false);
+  const textarea = useRef<HTMLTextAreaElement>(null);
   const commit = useGit((s) => s.commit);
+  const sync = useGit((s) => s.sync);
+  const push = useGit((s) => s.push);
+  const setPublishOpen = useGit((s) => s.setPublishOpen);
   const busy = useGit((s) => s.busy);
   const pending = useGit((s) => s.pendingFindings);
   const cancelCommit = useGit((s) => s.cancelCommit);
@@ -662,19 +687,100 @@ function CommitBox({ repo, stagedCount }: { repo: RepoInfo; stagedCount: number 
   const workspace = useApp((s) => s.workspace?.path);
   const st = repo.status;
   const merging = st.merging;
+  const hasCommits = repo.branches.local.length > 0;
   // The last commit is already on the remote: amending would need a force push.
   const pushed = !!st.upstream && st.ahead === 0;
-  const canAmend = repo.branches.local.length > 0 && !merging && !pushed;
+  const canAmend = hasCommits && !merging && !pushed;
   const amending = amend && canAmend;
-  const canCommit = (stagedCount > 0 || amending) && message.trim() !== "" && busy === null;
+  // Nothing staged: commit every listed change, like VS Code's smart commit.
+  // Not during a merge, where only the resolved (staged) files belong in it.
+  const stageAll = stagedCount === 0 && !amending && !merging && !hasConflicts && unstaged.length > 0;
+  const commitCount = stageAll ? unstaged.length : stagedCount;
+  const hasWork = stagedCount > 0 || amending || stageAll;
+  // With nothing to commit, the button moves the branch on instead.
+  const mode: "commit" | "sync" | "publish" | "idle" = hasWork
+    ? "commit"
+    : st.upstream && (st.ahead > 0 || st.behind > 0) && !merging
+      ? "sync"
+      : !st.upstream && repo.remotes.length > 0 && hasCommits && !st.detached && !merging
+        ? "publish"
+        : "idle";
 
   const submit = async (confirmed = false) => {
+    if (!confirmed && !message.trim()) {
+      setNeedMessage(true);
+      textarea.current?.focus();
+      return;
+    }
     const text = confirmed ? (pending?.message ?? message) : message;
-    if (await commit(text, confirmed, confirmed ? (pending?.amend ?? amending) : amending)) {
+    if (await commit(text, confirmed, confirmed ? (pending?.amend ?? amending) : amending, confirmed || !stageAll ? [] : unstaged)) {
       setMessage("");
       setAmend(false);
     }
   };
+
+  const files = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
+  const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
+  const syncTitle = [st.behind ? `pull ${commits(st.behind)}` : "", st.ahead ? `push ${commits(st.ahead)}` : ""]
+    .filter(Boolean)
+    .join(" and ");
+
+  const primary =
+    mode === "sync" ? (
+      <Button
+        variant="primary"
+        disabled={busy !== null}
+        onClick={() => void sync()}
+        title={`${syncTitle.charAt(0).toUpperCase()}${syncTitle.slice(1)} (${st.upstream})`}
+      >
+        {busy === "sync" ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+        Sync changes
+        <span className="ml-1 inline-flex items-center gap-1.5 text-xs opacity-80" aria-hidden>
+          {st.behind > 0 && (
+            <span className="inline-flex items-center">
+              {st.behind}
+              <ArrowDown className="size-3" />
+            </span>
+          )}
+          {st.ahead > 0 && (
+            <span className="inline-flex items-center">
+              {st.ahead}
+              <ArrowUp className="size-3" />
+            </span>
+          )}
+        </span>
+      </Button>
+    ) : mode === "publish" ? (
+      <Button
+        variant="primary"
+        disabled={busy !== null}
+        onClick={() => (repo.remotes.length > 1 ? setPublishOpen(true) : void push())}
+        title={`Push ${repo.branches.current ?? "this branch"} to ${repo.remotes.length > 1 ? "a remote" : repo.remotes[0].name} and track it`}
+      >
+        {busy === "push" ? <Loader2 className="size-3.5 animate-spin" /> : <CloudUpload className="size-3.5" />}
+        Publish branch
+      </Button>
+    ) : (
+      <Button
+        variant="primary"
+        disabled={!hasWork || busy !== null}
+        onClick={() => void submit()}
+        title={
+          hasWork
+            ? `${stageAll ? "Stage all changes and commit" : "Commit"} (${shortcutLabel("Mod+Enter")})`
+            : "There are no changes to commit"
+        }
+      >
+        {busy === "commit" ? <Loader2 className="size-3.5 animate-spin" /> : <GitCommitHorizontal className="size-3.5" />}
+        {amending
+          ? `Amend last commit${stagedCount ? ` (+${files(stagedCount)})` : ""}`
+          : stageAll
+            ? `Commit all ${files(commitCount)}`
+            : stagedCount
+              ? `Commit ${files(commitCount)}`
+              : "Commit"}
+      </Button>
+    );
 
   const toggleAmend = async (on: boolean) => {
     setAmend(on);
@@ -690,29 +796,39 @@ function CommitBox({ repo, stagedCount }: { repo: RepoInfo; stagedCount: number 
   return (
     <div className="flex flex-col gap-2 p-3">
       <textarea
+        ref={textarea}
         value={message}
         rows={3}
-        placeholder={merging ? "Merge commit message" : amending ? "New message for the last commit" : "Commit message"}
+        placeholder={
+          needMessage
+            ? "Enter a commit message"
+            : merging
+              ? "Merge commit message"
+              : amending
+                ? "New message for the last commit"
+                : `Commit message (${shortcutLabel("Mod+Enter")} to commit)`
+        }
         aria-label="Commit message"
-        onChange={(e) => setMessage(e.target.value)}
+        aria-invalid={needMessage || undefined}
+        onChange={(e) => {
+          setMessage(e.target.value);
+          setNeedMessage(false);
+        }}
+        onBlur={() => setNeedMessage(false)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
             e.preventDefault();
             e.stopPropagation();
-            if (canCommit) void submit();
+            if (hasWork && busy === null) void submit();
           }
         }}
-        className="selectable resize-y rounded-md border border-line bg-surface p-2 outline-none focus:border-accent"
+        className={cn(
+          "selectable resize-y rounded-md border bg-surface p-2 outline-none focus:border-accent",
+          needMessage ? "border-danger focus:border-danger" : "border-line",
+        )}
       />
-      <Button variant="primary" disabled={!canCommit} onClick={() => void submit()} title={`Commit (${shortcutLabel("Mod+Enter")})`}>
-        {busy === "commit" ? <Loader2 className="size-3.5 animate-spin" /> : <GitCommitHorizontal className="size-3.5" />}
-        {amending
-          ? `Amend last commit${stagedCount ? ` (+${stagedCount} file${stagedCount === 1 ? "" : "s"})` : ""}`
-          : stagedCount
-            ? `Commit ${stagedCount} file${stagedCount === 1 ? "" : "s"}`
-            : "Stage files to commit"}
-      </Button>
-      {repo.branches.local.length > 0 && !merging && (
+      {primary}
+      {hasCommits && !merging && (
         <label
           className={cn("flex items-center gap-1.5 text-xs text-muted", !canAmend && "opacity-60")}
           title={

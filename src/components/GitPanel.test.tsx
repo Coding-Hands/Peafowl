@@ -179,6 +179,50 @@ describe("GitPanel", () => {
     expect(useGit.getState().notice).toBe("Committed abc123.");
   });
 
+  it("commits every listed change when nothing is staged", async () => {
+    gitMock.overview.mockResolvedValue(
+      overview([
+        { path: "ws/a.json", origPath: null, index: ".", worktree: "M", untracked: false, conflicted: false },
+        { path: "ws/b.json", origPath: null, index: ".", worktree: "?", untracked: true, conflicted: false },
+      ]),
+    );
+    gitMock.stage.mockResolvedValue(undefined);
+    gitMock.commit.mockResolvedValue({ outcome: "committed", short: "abc123" });
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    const button = screen.getByRole("button", { name: "Commit all 2 files" });
+    // No message yet: the click asks for one instead of committing.
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(screen.getByLabelText("Commit message")).toHaveFocus();
+    expect(gitMock.commit).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Commit message"), { target: { value: "Add requests" } });
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(gitMock.stage).toHaveBeenCalledWith("/repo/ws", ["ws/a.json", "ws/b.json"]);
+    expect(gitMock.commit).toHaveBeenCalledWith("/repo/ws", "Add requests", false, false);
+  });
+
+  it("turns the commit button into Sync when there is nothing to commit", async () => {
+    const o = overview([]);
+    o.repo!.status = { ...o.repo!.status, ahead: 2, behind: 1 };
+    gitMock.overview.mockResolvedValue(o);
+    gitMock.pull.mockResolvedValue(undefined);
+    gitMock.push.mockResolvedValue(undefined);
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Sync changes" }));
+    });
+    expect(gitMock.pull).toHaveBeenCalledWith("/repo/ws");
+    expect(gitMock.push).toHaveBeenCalledWith("/repo/ws", null);
+    expect(useGit.getState().notice).toBe("In sync with origin/main.");
+  });
+
   it("offers a merge when the pull can't fast-forward", async () => {
     gitMock.overview.mockResolvedValue(overview([]));
     gitMock.pull.mockRejectedValue({ kind: "gitDiverged", message: "diverged" });

@@ -14,6 +14,7 @@ type Op =
   | "fetch"
   | "pull"
   | "push"
+  | "sync"
   | "merge"
   | "abort"
   | "commit"
@@ -139,7 +140,11 @@ interface GitState {
   stage: (paths: string[]) => Promise<void>;
   unstage: (paths: string[]) => Promise<void>;
   discard: (files: FileChange[]) => Promise<void>;
-  commit: (message: string, confirmed?: boolean, amend?: boolean) => Promise<boolean>;
+  /**
+   * Commits the staged files. `stageFirst` stages those paths in the same
+   * operation first (committing with nothing staged commits every change).
+   */
+  commit: (message: string, confirmed?: boolean, amend?: boolean, stageFirst?: string[]) => Promise<boolean>;
   selectCommit: (hash: string | null) => Promise<void>;
   loadMoreLog: () => Promise<void>;
   cancelCommit: () => void;
@@ -147,6 +152,8 @@ interface GitState {
   pull: () => Promise<void>;
   /** Pushes; a branch without an upstream is published to `remote` (or the default remote). */
   push: (remote?: string | null) => Promise<void>;
+  /** Pulls (fast-forward) if the branch is behind, then pushes if it's ahead. */
+  sync: () => Promise<void>;
   setUpstream: (upstream: string) => Promise<void>;
   setRemotesOpen: (open: boolean) => void;
   setPublishOpen: (open: boolean) => void;
@@ -326,9 +333,10 @@ export const useGit = create<GitState>((set, get) => {
       );
     },
 
-    commit: async (message, confirmed = false, amend = false) => {
+    commit: async (message, confirmed = false, amend = false, stageFirst = []) => {
       let committed = false;
       await op("commit", async (ws) => {
+        if (stageFirst.length) await ipc.git.stage(ws, stageFirst);
         const result = await ipc.git.commit(ws, message, confirmed, amend);
         if (result.outcome === "needsConfirmation") {
           set({ pendingFindings: { message, amend, findings: result.findings } });
@@ -376,6 +384,19 @@ export const useGit = create<GitState>((set, get) => {
         await ipc.git.push(ws, remote);
         set({ notice: "Pushed." });
       }),
+    sync: () =>
+      op(
+        "sync",
+        async (ws) => {
+          const st = get().overview?.repo?.status;
+          if (!st?.upstream) return;
+          // A pull that can't fast-forward fails with gitDiverged, which offers a merge.
+          if (st.behind) await ipc.git.pull(ws);
+          if (st.ahead) await ipc.git.push(ws, null);
+          set({ notice: `In sync with ${st.upstream}.` });
+        },
+        true,
+      ),
     setUpstream: (upstream) =>
       op("remote", async (ws) => {
         await ipc.git.setUpstream(ws, upstream);

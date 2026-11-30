@@ -16,6 +16,15 @@ notes of the GitHub release, so paste each entry there too.
   recorded as; hover for the name and email, click to change them. A
   warning shows when Git has no name or email yet.
 
+### Changed
+
+- **Commit without staging:** with nothing staged, the commit button reads
+  "Commit all N files" and stages every listed change before committing.
+  Once there is nothing left to commit, it becomes **Sync changes** (pull,
+  then push) or **Publish branch**.
+- Fetch, Pull and Push now sit beside the branch picker in the Source
+  control toolbar, above the commit box.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added
