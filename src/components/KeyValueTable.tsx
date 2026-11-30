@@ -3,6 +3,7 @@ import { pickFile } from "../lib/ipc";
 import type { MultipartField } from "../lib/types";
 import { cn } from "../lib/utils";
 import { IconButton } from "./ui";
+import { VarInput } from "./VarInput";
 
 type Row = MultipartField;
 
@@ -21,6 +22,7 @@ export function KeyValueTable({
   withFiles = false,
   keyPlaceholder = "Key",
   valuePlaceholder = "Value",
+  variables = true,
 }: {
   rows: Row[];
   onChange: (rows: Row[]) => void;
@@ -30,7 +32,10 @@ export function KeyValueTable({
   withFiles?: boolean;
   keyPlaceholder?: string;
   valuePlaceholder?: string;
+  /** Highlight `{{variable}}` references (in a request editor, with details on hover). */
+  variables?: boolean;
 }) {
+  const TextInput = variables ? VarInput : "input";
   const display = [...rows, { key: "", value: "" } as Row];
 
   const updateRow = (index: number, change: Partial<Row>) => {
@@ -73,7 +78,7 @@ export function KeyValueTable({
                 </td>
               )}
               <td className="py-0.5 pr-1">
-                <input
+                <TextInput
                   value={row.key}
                   placeholder={ghost ? `Add ${keyPlaceholder.toLowerCase()}` : keyPlaceholder}
                   aria-label={`${keyPlaceholder} ${i + 1}`}
@@ -116,7 +121,7 @@ export function KeyValueTable({
                     </span>
                   </button>
                 ) : (
-                  <input
+                  <TextInput
                     value={row.value}
                     placeholder={valuePlaceholder}
                     aria-label={`${valuePlaceholder} ${i + 1}`}

@@ -94,6 +94,49 @@ export function envSavePayload(draft: EnvDraft): EnvVariableSave[] {
     }));
 }
 
+/** A change to one environment variable made outside the environment editor. */
+export interface EnvVariableChange {
+  value?: string;
+  /** null removes the local override. */
+  localValue?: string | null;
+  /** A new secret value (only for secret variables). */
+  secretValue?: string;
+}
+
+/**
+ * Applies a change to the variable called `name`, enabling it, or adds it as
+ * a new plain variable when there is none.
+ */
+export function withVariableChange(draft: EnvDraft, name: string, change: EnvVariableChange): EnvDraft {
+  const index = draft.variables.findIndex((v) => v.name.trim() === name);
+  const row: EnvRow =
+    index >= 0
+      ? { ...draft.variables[index] }
+      : {
+          name,
+          originalName: null,
+          value: "",
+          localValue: null,
+          secret: false,
+          enabled: true,
+          hasSecretValue: false,
+          secretInFile: false,
+          secretInput: null,
+          clearSecret: false,
+        };
+  row.enabled = true;
+  if (row.secret) {
+    if (change.secretValue !== undefined) row.secretInput = change.secretValue;
+  } else {
+    if (change.value !== undefined) row.value = change.value;
+    if (change.localValue !== undefined) row.localValue = change.localValue;
+  }
+  const variables = [...draft.variables];
+  if (index >= 0) variables[index] = row;
+  else variables.push(row);
+  return { ...draft, variables };
+}
+
 export function isDocDirty(doc: DocEditor | undefined): boolean {
   return !!doc && doc.status === "ready" && JSON.stringify(doc.saved) !== JSON.stringify(doc.draft);
 }

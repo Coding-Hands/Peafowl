@@ -76,6 +76,14 @@ workspace, see the [workspace format](workspace-format.md).
 - The editor shows the resolved URL, inherited headers, every variable in
   scope with where it comes from (secrets masked), and which variables are
   undefined.
+- `{{variables}}` are highlighted in the URL bar, params, headers, form
+  fields and auth fields (undefined ones in amber). Hovering one shows where
+  its value comes from. An environment variable shows its shared value and
+  local override, and the pencil edits both in place (a secret gets a new
+  value; its current one can be revealed). A request variable is edited in
+  the draft. Workspace, collection and folder variables link to their
+  settings. An undefined variable can be added to the selected environment
+  or the request's Vars.
 
 ## Authentication
 

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Code2, FileUp, Loader2, Plug, Save, Send, Square, TriangleExclamationPoint, Unplug, X } from "lucide-react";
 import {
   DEFAULT_TIMEOUT_MS,
@@ -9,6 +9,7 @@ import {
   isEnabled,
   joinUrl,
   previewResolve,
+  requestScopeVariables,
   splitUrl,
   variablesIn,
 } from "../lib/http";
@@ -26,6 +27,7 @@ import { MethodPicker } from "./MethodPicker";
 import { ScriptsSection } from "./ScriptsEditor";
 import { VariablesTable, variableProblems } from "./VariablesTable";
 import { Button, IconButton } from "./ui";
+import { VarInput, VariableScopeProvider, type VariableScope } from "./VarInput";
 
 type Section = "params" | "headers" | "auth" | "body" | "vars" | "scripts" | "docs" | "settings";
 
@@ -40,6 +42,16 @@ export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Edit
   const settingsChanged = Object.keys(draft.settings).length > 0;
   const ws = draft.protocol === "websocket";
   const inherited = editor.inspection?.inheritedHeaders.length ?? 0;
+  const environment = useApp((s) => selectedEnvironment(s));
+  const inspected = editor.inspection?.variables;
+  const scope = useMemo<VariableScope>(
+    () => ({
+      variables: inspected ? requestScopeVariables(inspected, draft.variables) : null,
+      tabKey,
+      environment,
+    }),
+    [inspected, draft.variables, tabKey, environment],
+  );
   const sections: { id: Section; label: string; badge?: string }[] = [
     { id: "params", label: "Params", badge: params.length ? String(params.length) : undefined },
     {
@@ -75,6 +87,7 @@ export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Edit
   ];
 
   return (
+    <VariableScopeProvider value={scope}>
     <div className="flex h-full min-h-0 flex-col">
       <RequestBar tabKey={tabKey} editor={editor} />
       <ResolvedUrl editor={editor} />
@@ -157,6 +170,7 @@ export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Edit
         )}
       </div>
     </div>
+    </VariableScopeProvider>
   );
 }
 
@@ -206,8 +220,9 @@ function RequestBar({ tabKey, editor }: { tabKey: string; editor: Editor }) {
         <option value="websocket">WebSocket</option>
       </select>
       {!ws && <MethodPicker value={draft.method} onChange={(method) => update(tabKey, (d) => ({ ...d, method }))} />}
-      <input
+      <VarInput
         value={draft.url}
+        containerClassName="min-w-0 flex-1"
         aria-label="URL"
         placeholder={ws ? "wss://example.com/socket" : "https://api.example.com/resource"}
         spellCheck={false}
@@ -230,7 +245,7 @@ function RequestBar({ tabKey, editor }: { tabKey: string; editor: Editor }) {
             send(tabKey);
           }
         }}
-        className="h-8 min-w-0 flex-1 rounded-md border border-line bg-app px-2.5 font-mono text-[12.5px] outline-none focus:border-accent"
+        className="h-8 rounded-md border border-line bg-app px-2.5 font-mono text-[12.5px] outline-none focus:border-accent"
       />
       {ws ? (
         wsStatus === "closed" ? (
@@ -330,13 +345,7 @@ function Notices({ editor }: { editor: Editor }) {
 function ResolvedUrl({ editor }: { editor: Editor }) {
   const url = editor.draft.url;
   if (!editor.inspection || !url.includes("{{")) return null;
-  const vars = [
-    ...editor.inspection.variables,
-    ...editor.draft.variables
-      .filter((v) => isEnabled(v) && v.name.trim())
-      .map((v) => ({ name: v.name.trim(), value: v.value, source: "Request", secret: false })),
-  ];
-  const { text, unresolved } = previewResolve(url, vars);
+  const { text, unresolved } = previewResolve(url, requestScopeVariables(editor.inspection.variables, editor.draft.variables));
   if (text === url) return null;
   return (
     <p

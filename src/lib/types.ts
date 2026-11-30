@@ -276,12 +276,23 @@ export interface RequestContext {
   environmentPath: string | null;
 }
 
+/** The scope a variable's effective value comes from (paths are workspace-relative). */
+export type VarOwner =
+  | { kind: "workspace" }
+  | { kind: "collection"; path: string }
+  | { kind: "folder"; path: string }
+  | { kind: "environment"; path: string }
+  | { kind: "request" }
+  | { kind: "data" }
+  | { kind: "runtime" };
+
 export interface VariableInfo {
   name: string;
   /** Masked for secrets. */
   value: string;
   source: string;
   secret: boolean;
+  owner: VarOwner;
 }
 
 export interface InheritedHeader {

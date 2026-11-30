@@ -1,5 +1,43 @@
 import { describe, expect, it } from "vitest";
-import { envDraftFrom, envSavePayload, isDocDirty } from "./docs";
+import { envDraftFrom, envSavePayload, isDocDirty, withVariableChange } from "./docs";
+
+describe("withVariableChange", () => {
+  const doc = {
+    id: "e",
+    name: "Dev",
+    path: "environments/Dev.json",
+    storage: "os" as const,
+    variables: [
+      { name: "base", value: "https://x", localValue: null, secret: false, enabled: false, hasSecretValue: false, secretInFile: false },
+      { name: "token", value: "", localValue: null, secret: true, enabled: true, hasSecretValue: true, secretInFile: false },
+    ],
+  };
+
+  it("changes only the given fields and enables the variable", () => {
+    const draft = withVariableChange(envDraftFrom(doc), "base", { localValue: "http://localhost" });
+    expect(draft.variables[0]).toMatchObject({ value: "https://x", localValue: "http://localhost", enabled: true });
+    const cleared = withVariableChange(draft, "base", { value: "https://y", localValue: null });
+    expect(cleared.variables[0]).toMatchObject({ value: "https://y", localValue: null });
+  });
+
+  it("sets a new secret value without a plain value", () => {
+    const draft = withVariableChange(envDraftFrom(doc), "token", { value: "leak", secretValue: "s3cret" });
+    expect(envSavePayload(draft)[1]).toMatchObject({ value: "", secretValue: { action: "set", value: "s3cret" } });
+  });
+
+  it("appends a variable that does not exist yet", () => {
+    const draft = withVariableChange(envDraftFrom(doc), "id", { value: "42" });
+    expect(envSavePayload(draft)[2]).toEqual({
+      name: "id",
+      originalName: null,
+      value: "42",
+      localValue: null,
+      secret: false,
+      enabled: true,
+      secretValue: { action: "keep" },
+    });
+  });
+});
 
 describe("environment drafts", () => {
   const doc = {

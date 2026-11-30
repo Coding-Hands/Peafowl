@@ -15,6 +15,8 @@ export function VariablesTable({
     <KeyValueTable
       label={label}
       keyPlaceholder="Variable"
+      // Values are used as written: a {{reference}} inside one is not expanded.
+      variables={false}
       rows={variables.map((v) => ({ key: v.name, value: v.value, enabled: v.enabled }))}
       onChange={(rows) =>
         onChange(

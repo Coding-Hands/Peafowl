@@ -9,10 +9,13 @@ import {
   parseSetCookie,
   previewResolve,
   remapPath,
+  requestScopeVariables,
   splitUrl,
   statusTone,
+  tokenizeVariables,
   variablesIn,
 } from "./http";
+import type { VariableInfo } from "./types";
 
 describe("splitUrl / joinUrl", () => {
   it("round-trips URLs exactly, including variables and encoding", () => {
@@ -137,10 +140,11 @@ describe("formatting", () => {
 
 describe("previewResolve", () => {
   it("substitutes known variables once and reports unknown ones", () => {
+    const env = { kind: "environment" as const, path: "environments/Dev.json" };
     const vars = [
-      { name: "base", value: "https://x", source: "Environment: Dev", secret: false },
-      { name: "token", value: "••••••", source: "Environment: Dev", secret: true },
-      { name: "loop", value: "{{base}}", source: "Workspace", secret: false },
+      { name: "base", value: "https://x", source: "Environment: Dev", secret: false, owner: env },
+      { name: "token", value: "••••••", source: "Environment: Dev", secret: true, owner: env },
+      { name: "loop", value: "{{base}}", source: "Workspace", secret: false, owner: { kind: "workspace" as const } },
     ];
     expect(previewResolve("{{ base }}/a?t={{token}}&l={{loop}}&m={{missing}}{{}}", vars)).toEqual({
       text: "https://x/a?t=••••••&l={{base}}&m={{missing}}{{}}",
@@ -190,5 +194,45 @@ describe("parseSse", () => {
       ],
       pending: "data: partial",
     });
+  });
+});
+
+describe("tokenizeVariables", () => {
+  it("splits plain text and trimmed references", () => {
+    expect(tokenizeVariables("{{ base }}/a/{{id}}?x={{}}")).toEqual([
+      { text: "{{ base }}", name: "base" },
+      { text: "/a/" },
+      { text: "{{id}}", name: "id" },
+      { text: "?x={{}}" },
+    ]);
+    expect(tokenizeVariables("")).toEqual([]);
+  });
+});
+
+describe("requestScopeVariables", () => {
+  const info = (name: string, value: string, owner: VariableInfo["owner"]): VariableInfo => ({
+    name,
+    value,
+    source: owner.kind,
+    secret: false,
+    owner,
+  });
+  it("lets draft request variables win, except over runtime and data", () => {
+    const merged = requestScopeVariables(
+      [
+        info("a", "ws", { kind: "workspace" }),
+        info("b", "old", { kind: "request" }),
+        info("c", "script", { kind: "runtime" }),
+        info("gone", "saved", { kind: "request" }),
+      ],
+      [
+        { name: " a ", value: "mine" },
+        { name: "b", value: "new" },
+        { name: "c", value: "mine" },
+        { name: "off", value: "x", enabled: false },
+      ],
+    );
+    const byName = Object.fromEntries(merged.map((v) => [v.name, [v.value, v.owner.kind]]));
+    expect(byName).toEqual({ a: ["mine", "request"], b: ["new", "request"], c: ["script", "runtime"] });
   });
 });

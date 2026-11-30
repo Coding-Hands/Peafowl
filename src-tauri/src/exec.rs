@@ -102,7 +102,7 @@ impl SendOutcome {
 }
 
 /// Adds a variable layer on top of a resolution (for display and sending).
-pub fn push_layer(res: &mut Resolution, scope: Scope, label: &str) {
+pub fn push_layer(res: &mut Resolution, scope: Scope, label: &str, owner: context::VarOwner) {
     for (name, value) in &scope {
         res.variables.retain(|v| &v.name != name);
         res.variables.push(context::VariableInfo {
@@ -110,6 +110,7 @@ pub fn push_layer(res: &mut Resolution, scope: Scope, label: &str) {
             value: value.clone(),
             source: label.to_string(),
             secret: false,
+            owner: owner.clone(),
         });
     }
     res.variables.sort_by(|a, b| a.name.cmp(&b.name));
@@ -133,12 +134,14 @@ pub async fn resolve_full(
             &mut res,
             x.data.clone().into_iter().collect(),
             &format!("Data (iteration {})", x.iteration),
+            context::VarOwner::Data,
         );
     }
     push_layer(
         &mut res,
         runtime.get(&x.workspace_key).into_iter().collect(),
         RUNTIME_LABEL,
+        context::VarOwner::Runtime,
     );
     Ok(res)
 }

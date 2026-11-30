@@ -416,6 +416,7 @@ async fn inspect_request(
             &mut res,
             runtime_vars.into_iter().collect(),
             exec::RUNTIME_LABEL,
+            context::VarOwner::Runtime,
         );
         let auth = sending::inspect(w, context.environment_path.as_deref(), &secrets, &res);
         Ok(RequestInspection {
@@ -444,6 +445,7 @@ async fn resolve_request(
         &mut res,
         runtime.get(workspace_path).into_iter().collect(),
         exec::RUNTIME_LABEL,
+        context::VarOwner::Runtime,
     );
     Ok((dir, res))
 }

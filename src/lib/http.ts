@@ -1,4 +1,4 @@
-import type { Body, BodyType, InheritedHeader, KeyValue, RequestDoc, VariableInfo } from "./types";
+import type { Body, BodyType, InheritedHeader, KeyValue, RequestDoc, Variable, VariableInfo } from "./types";
 
 export const COMMON_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;
 export const DEFAULT_TIMEOUT_MS = 30_000;
@@ -314,6 +314,45 @@ export function parseSetCookie(header: string): ParsedCookie | null {
 // --- Variables -----------------------------------------------------------------
 
 const VAR_PATTERN = /\{\{([^{}]*)\}\}/g;
+
+/** A piece of text: plain, or a `{{name}}` reference (`name` trimmed). */
+export interface TextToken {
+  text: string;
+  name?: string;
+}
+
+/** Splits text into plain runs and `{{name}}` references, for highlighting. */
+export function tokenizeVariables(text: string): TextToken[] {
+  const out: TextToken[] = [];
+  let last = 0;
+  for (const m of text.matchAll(VAR_PATTERN)) {
+    const name = m[1].trim();
+    if (!name) continue;
+    if (m.index > last) out.push({ text: text.slice(last, m.index) });
+    out.push({ text: m[0], name });
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push({ text: text.slice(last) });
+  return out;
+}
+
+/**
+ * Variables visible to a request: the inspected scopes plus the request's own
+ * enabled variables from the (possibly unsaved) draft, which win. Runtime and
+ * data variables still apply on top, as in the engine.
+ */
+export function requestScopeVariables(inspected: VariableInfo[], draftVariables: Variable[]): VariableInfo[] {
+  const own = draftVariables
+    .filter((v) => isEnabled(v) && v.name.trim())
+    .map((v): VariableInfo => ({ name: v.name.trim(), value: v.value, source: "Request", secret: false, owner: { kind: "request" } }));
+  const byName = new Map<string, VariableInfo>();
+  for (const v of inspected) if (v.owner?.kind !== "request") byName.set(v.name, v);
+  for (const v of own) {
+    const current = byName.get(v.name);
+    if (!current || (current.owner?.kind !== "runtime" && current.owner?.kind !== "data")) byName.set(v.name, v);
+  }
+  return [...byName.values()];
+}
 
 /**
  * Substitutes known variables for display. Mirrors the Rust resolver: values

@@ -44,6 +44,30 @@ pub struct VariableInfo {
     /// Where the effective value comes from, e.g. "Environment: Dev".
     pub source: String,
     pub secret: bool,
+    /// The scope that defines the effective value, so the UI can edit it.
+    pub owner: VarOwner,
+}
+
+/// Which scope a variable's effective value comes from. Paths are
+/// workspace-relative.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum VarOwner {
+    Workspace,
+    Collection {
+        path: String,
+    },
+    Folder {
+        path: String,
+    },
+    Environment {
+        path: String,
+    },
+    Request,
+    /// The runner's data row.
+    Data,
+    /// Set by scripts.
+    Runtime,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -77,14 +101,15 @@ pub fn resolve(
     request_variables: &[Variable],
     request_auth: &crate::auth::Auth,
 ) -> AppResult<Resolution> {
-    // (scope, label, secret names)
-    let mut layers: Vec<(Scope, String, Vec<String>)> = vec![];
+    // (scope, label, secret names, owner)
+    let mut layers: Vec<(Scope, String, Vec<String>, VarOwner)> = vec![];
     let mut headers: Vec<InheritedHeader> = vec![];
 
     layers.push((
         scope_of(&read_workspace(workspace)?.variables),
         "Workspace".into(),
         vec![],
+        VarOwner::Workspace,
     ));
 
     // Containers that still exist on disk (a tab may outlive a deleted folder).
@@ -102,10 +127,16 @@ pub fn resolve(
 
     let mut folder_layers = vec![];
     let mut container_auth = vec![];
-    for (_, kind, doc) in &containers {
-        let label = match kind {
-            ItemKind::Collection => format!("Collection: {}", doc.name),
-            _ => format!("Folder: {}", doc.name),
+    for (rel, kind, doc) in &containers {
+        let (label, owner) = match kind {
+            ItemKind::Collection => (
+                format!("Collection: {}", doc.name),
+                VarOwner::Collection { path: rel.clone() },
+            ),
+            _ => (
+                format!("Folder: {}", doc.name),
+                VarOwner::Folder { path: rel.clone() },
+            ),
         };
         for h in doc
             .headers
@@ -120,7 +151,7 @@ pub fn resolve(
             });
         }
         container_auth.push((label.clone(), doc.auth.clone()));
-        let layer = (scope_of(&doc.variables), label, vec![]);
+        let layer = (scope_of(&doc.variables), label, vec![], owner);
         if *kind == ItemKind::Collection {
             layers.push(layer);
         } else {
@@ -136,13 +167,25 @@ pub fn resolve(
             .map(|v| v.name.clone())
             .collect();
         let scope = values.into_iter().map(|v| (v.name, v.value)).collect();
-        layers.push((scope, format!("Environment: {env_name}"), secret_names));
+        layers.push((
+            scope,
+            format!("Environment: {env_name}"),
+            secret_names,
+            VarOwner::Environment {
+                path: env_path.clone(),
+            },
+        ));
     }
     layers.extend(folder_layers);
-    layers.push((scope_of(request_variables), "Request".into(), vec![]));
+    layers.push((
+        scope_of(request_variables),
+        "Request".into(),
+        vec![],
+        VarOwner::Request,
+    ));
 
     let mut effective: BTreeMap<String, VariableInfo> = BTreeMap::new();
-    for (scope, label, secret_names) in &layers {
+    for (scope, label, secret_names, owner) in &layers {
         for (name, value) in scope {
             let secret = secret_names.contains(name);
             effective.insert(
@@ -152,13 +195,14 @@ pub fn resolve(
                     value: if secret { MASK.into() } else { value.clone() },
                     source: label.clone(),
                     secret,
+                    owner: owner.clone(),
                 },
             );
         }
     }
 
     Ok(Resolution {
-        scopes: layers.into_iter().map(|(s, _, _)| s).collect(),
+        scopes: layers.into_iter().map(|(s, ..)| s).collect(),
         variables: effective.into_values().collect(),
         inherited_headers: headers,
         auth: crate::auth::effective(request_auth, &container_auth),
@@ -294,6 +338,26 @@ mod tests {
         let info = |n: &str| res.variables.iter().find(|x| x.name == n).unwrap().clone();
         assert_eq!(info("d").source, "Folder: Fold");
         assert_eq!(info("c").source, "Environment: Dev");
+        assert_eq!(
+            info("d").owner,
+            VarOwner::Folder {
+                path: "collections/C/F".into()
+            }
+        );
+        assert_eq!(
+            info("b").owner,
+            VarOwner::Collection {
+                path: "collections/C".into()
+            }
+        );
+        assert_eq!(
+            info("c").owner,
+            VarOwner::Environment {
+                path: ctx.environment_path.clone().unwrap()
+            }
+        );
+        assert_eq!(info("a").owner, VarOwner::Request);
+        assert_eq!(info("only_ws").owner, VarOwner::Workspace);
         assert_eq!(info("token").value, MASK);
         assert!(info("token").secret);
 

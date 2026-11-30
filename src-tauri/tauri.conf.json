@@ -37,6 +37,7 @@
       "icons/icon.ico"
     ],
     "publisher": "Peafowl contributors",
+    "homepage": "https://github.com/Coding-Hands/Peafowl",
     "copyright": "Copyright © 2026 Peafowl contributors",
     "category": "DeveloperTool",
     "license": "MIT",

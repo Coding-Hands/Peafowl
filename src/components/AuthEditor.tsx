@@ -8,6 +8,7 @@ import { selectedEnvironment, useApp } from "../store/app";
 import { docKey, isDocDirty, useDocs } from "../store/docs";
 import { useEditors, type Editor } from "../store/editors";
 import { Button } from "./ui";
+import { VarInput } from "./VarInput";
 
 type Owner = "request" | "folder" | "collection";
 
@@ -74,10 +75,10 @@ export function AuthEditor({
       {auth.type === "basic" && (
         <>
           <Field label="Username">
-            <input value={auth.username} onChange={(e) => set({ username: e.target.value })} className={inputClass} spellCheck={false} aria-label="Username" />
+            <VarInput value={auth.username} onChange={(e) => set({ username: e.target.value })} className={inputClass} spellCheck={false} aria-label="Username" />
           </Field>
           <Field label="Password">
-            <input value={auth.password} onChange={(e) => set({ password: e.target.value })} className={inputClass} spellCheck={false} aria-label="Password" placeholder="{{password}}" />
+            <VarInput value={auth.password} onChange={(e) => set({ password: e.target.value })} className={inputClass} spellCheck={false} aria-label="Password" placeholder="{{password}}" />
           </Field>
         </>
       )}
@@ -85,7 +86,7 @@ export function AuthEditor({
       {auth.type === "bearer" && (
         <>
           <Field label="Token">
-            <input value={auth.token} onChange={(e) => set({ token: e.target.value })} className={inputClass} spellCheck={false} aria-label="Token" placeholder="{{token}}" />
+            <VarInput value={auth.token} onChange={(e) => set({ token: e.target.value })} className={inputClass} spellCheck={false} aria-label="Token" placeholder="{{token}}" />
           </Field>
           <Field label="Prefix" hint='Defaults to "Bearer". Use "-" to send the token on its own.'>
             <input value={auth.prefix ?? ""} onChange={(e) => set({ prefix: e.target.value })} className={cn(inputClass, "w-40")} spellCheck={false} aria-label="Token prefix" placeholder="Bearer" />
@@ -96,10 +97,10 @@ export function AuthEditor({
       {auth.type === "apiKey" && (
         <>
           <Field label="Key name">
-            <input value={auth.key} onChange={(e) => set({ key: e.target.value })} className={inputClass} spellCheck={false} aria-label="API key name" placeholder="X-API-Key" />
+            <VarInput value={auth.key} onChange={(e) => set({ key: e.target.value })} className={inputClass} spellCheck={false} aria-label="API key name" placeholder="X-API-Key" />
           </Field>
           <Field label="Value">
-            <input value={auth.value} onChange={(e) => set({ value: e.target.value })} className={inputClass} spellCheck={false} aria-label="API key value" placeholder="{{api_key}}" />
+            <VarInput value={auth.value} onChange={(e) => set({ value: e.target.value })} className={inputClass} spellCheck={false} aria-label="API key value" placeholder="{{api_key}}" />
           </Field>
           <Field label="Send in">
             <select value={auth.in} onChange={(e) => set({ in: e.target.value })} className="h-8 w-40 rounded-md border border-line bg-surface px-2" aria-label="Send API key in">
@@ -156,23 +157,23 @@ function OAuthFields({ cfg, set }: { cfg: OAuth2Config; set: (change: Partial<Re
       </Field>
       {code && (
         <Field label="Authorization URL">
-          <input value={cfg.authUrl ?? ""} onChange={(e) => set({ authUrl: e.target.value })} className={inputClass} spellCheck={false} aria-label="Authorization URL" placeholder="https://login.example.com/authorize" />
+          <VarInput value={cfg.authUrl ?? ""} onChange={(e) => set({ authUrl: e.target.value })} className={inputClass} spellCheck={false} aria-label="Authorization URL" placeholder="https://login.example.com/authorize" />
         </Field>
       )}
       <Field label="Token URL">
-        <input value={cfg.tokenUrl} onChange={(e) => set({ tokenUrl: e.target.value })} className={inputClass} spellCheck={false} aria-label="Token URL" placeholder="https://login.example.com/token" />
+        <VarInput value={cfg.tokenUrl} onChange={(e) => set({ tokenUrl: e.target.value })} className={inputClass} spellCheck={false} aria-label="Token URL" placeholder="https://login.example.com/token" />
       </Field>
       <Field label="Client ID">
-        <input value={cfg.clientId} onChange={(e) => set({ clientId: e.target.value })} className={inputClass} spellCheck={false} aria-label="Client ID" />
+        <VarInput value={cfg.clientId} onChange={(e) => set({ clientId: e.target.value })} className={inputClass} spellCheck={false} aria-label="Client ID" />
       </Field>
       <Field label="Client secret" hint={code ? "Leave empty for public clients using PKCE." : undefined}>
-        <input value={cfg.clientSecret ?? ""} onChange={(e) => set({ clientSecret: e.target.value })} className={inputClass} spellCheck={false} aria-label="Client secret" placeholder="{{client_secret}}" />
+        <VarInput value={cfg.clientSecret ?? ""} onChange={(e) => set({ clientSecret: e.target.value })} className={inputClass} spellCheck={false} aria-label="Client secret" placeholder="{{client_secret}}" />
       </Field>
       <Field label="Scope" hint="Space-separated.">
-        <input value={cfg.scope ?? ""} onChange={(e) => set({ scope: e.target.value })} className={inputClass} spellCheck={false} aria-label="Scope" />
+        <VarInput value={cfg.scope ?? ""} onChange={(e) => set({ scope: e.target.value })} className={inputClass} spellCheck={false} aria-label="Scope" />
       </Field>
       <Field label="Audience (optional)">
-        <input value={cfg.audience ?? ""} onChange={(e) => set({ audience: e.target.value })} className={inputClass} spellCheck={false} aria-label="Audience" />
+        <VarInput value={cfg.audience ?? ""} onChange={(e) => set({ audience: e.target.value })} className={inputClass} spellCheck={false} aria-label="Audience" />
       </Field>
       {code && (
         <>
@@ -187,7 +188,7 @@ function OAuthFields({ cfg, set }: { cfg: OAuth2Config; set: (change: Partial<Re
             label="Redirect URI"
             hint="Leave empty to use a free local port automatically. If your provider needs a registered address, use a loopback one with a port, e.g. http://localhost:8080/callback."
           >
-            <input value={cfg.redirectUri ?? ""} onChange={(e) => set({ redirectUri: e.target.value })} className={inputClass} spellCheck={false} aria-label="Redirect URI" placeholder="Automatic (http://127.0.0.1:<port>/callback)" />
+            <VarInput value={cfg.redirectUri ?? ""} onChange={(e) => set({ redirectUri: e.target.value })} className={inputClass} spellCheck={false} aria-label="Redirect URI" placeholder="Automatic (http://127.0.0.1:<port>/callback)" />
           </Field>
         </>
       )}
