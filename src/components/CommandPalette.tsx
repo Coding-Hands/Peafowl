@@ -9,6 +9,7 @@ import {
   FolderOpen,
   FolderPlus,
   GitBranch,
+  GitCommitHorizontal,
   Monitor,
   Eraser,
   Moon,
@@ -107,6 +108,13 @@ export function CommandPalette() {
                 </Item>
                 <Item icon={<Save className="size-4" />} onSelect={run(actions.saveActive)} hint={shortcutLabel("Mod+S")}>
                   Save request
+                </Item>
+                <Item
+                  icon={<GitCommitHorizontal className="size-4" />}
+                  onSelect={run(() => useGit.getState().saveAndCommit())}
+                  hint={shortcutLabel("Mod+Shift+S")}
+                >
+                  Save and commit…
                 </Item>
                 <Item icon={<Code2 className="size-4" />} onSelect={run(() => actions.setSnippetOpen(true))}>
                   Generate code (cURL, fetch, Python)…

@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { confirmDialog, ipc, toAppError } from "../lib/ipc";
-import type { AppError, FileChange, GitCommit, GitOverview, SecretFinding } from "../lib/types";
-import { useApp } from "./app";
+import type { AppError, CommitOutcome, FileChange, GitCommit, GitOverview, SecretFinding } from "../lib/types";
+import { useApp, type Tab } from "./app";
 
 export interface SelectedFile {
   path: string;
@@ -28,6 +28,82 @@ type Op =
 
 const LOG_PAGE = 50;
 
+/** A commit offered right after saving (Save and commit). */
+export interface QuickCommit {
+  /** The changed files the save wrote (repository-relative); staged on commit. */
+  files: FileChange[];
+  /** Suggested message; the user can edit it. */
+  message: string;
+  /** How many files are already staged for other reasons; they're committed too. */
+  otherStaged: number;
+}
+
+/**
+ * The workspace-relative paths a tab's save writes: an exact file, or with
+ * `tree` a whole directory (a renamed collection or folder moves everything in it).
+ */
+export function savedTargets(tab: Pick<Tab, "kind" | "path">): { path: string; tree: boolean }[] {
+  const p = tab.path;
+  switch (tab.kind) {
+    case "request":
+      return p ? [{ path: p, tree: false }] : [];
+    case "environment":
+      return p ? [{ path: p, tree: false }] : [];
+    case "container":
+      return p
+        ? [
+            { path: `${p}/_collection.json`, tree: false },
+            { path: `${p}/_folder.json`, tree: false },
+          ]
+        : [];
+    case "workspace":
+      return [{ path: "api-client.json", tree: false }];
+    default:
+      return [];
+  }
+}
+
+/**
+ * The changed files a save touched. `before` and `after` are the tab as it
+ * was and is: a rename moves the file (or a container's whole directory), so
+ * both the old and new locations count.
+ */
+export function filesForSave(
+  files: FileChange[],
+  workspacePrefix: string,
+  before: Pick<Tab, "kind" | "path">,
+  after: Pick<Tab, "kind" | "path">,
+): FileChange[] {
+  const targets = [...savedTargets(before), ...savedTargets(after)];
+  if (before.kind === "container" && before.path && after.path && before.path !== after.path) {
+    targets.push({ path: before.path, tree: true }, { path: after.path, tree: true });
+  }
+  const toRepo = (p: string) => (workspacePrefix ? `${workspacePrefix}/${p}` : p);
+  const hits = (path: string) =>
+    targets.some((t) => {
+      const target = toRepo(t.path);
+      return path === target || (t.tree && path.startsWith(`${target}/`));
+    });
+  return files.filter((f) => !f.conflicted && (hits(f.path) || (f.origPath !== null && hits(f.origPath))));
+}
+
+/** A commit message for a save, e.g. "Update List products". */
+export function suggestMessage(tab: Pick<Tab, "kind" | "path">, files: FileChange[]): string {
+  const added = files.length > 0 && files.every((f) => f.untracked || f.index === "A");
+  const verb = added ? "Add" : "Update";
+  const base = (tab.path ?? "").split("/").pop() ?? "";
+  switch (tab.kind) {
+    case "request":
+      return `${verb} ${base.replace(/\.request\.json$/, "")}`;
+    case "environment":
+      return `${verb} ${base.replace(/\.json$/, "")} environment`;
+    case "container":
+      return `${verb} ${base}`;
+    default:
+      return "Update workspace settings";
+  }
+}
+
 interface GitState {
   overview: GitOverview | null;
   /** Show changes for the whole repository, not just the workspace folder. */
@@ -50,6 +126,12 @@ interface GitState {
   remotesOpen: boolean;
   /** The "Publish branch to" dialog is open (no upstream, several remotes). */
   publishOpen: boolean;
+  /** The Save and commit dialog, after a save that changed files. */
+  quickCommit: QuickCommit | null;
+  /** A short confirmation shown in the top bar ("Committed 1a2b3c4."), cleared after a few seconds. */
+  flash: string | null;
+  /** The Git identity dialog (from the top bar) is open. */
+  identityOpen: boolean;
 
   refresh: () => Promise<void>;
   setAllFiles: (all: boolean) => Promise<void>;
@@ -90,6 +172,15 @@ interface GitState {
   markResolved: (path: string) => Promise<void>;
   openFile: (path: string) => Promise<void>;
   init: () => Promise<void>;
+  /**
+   * Saves the active tab, then offers to commit just the files that save
+   * changed. Without Git, a repository or any change, it only saves.
+   */
+  saveAndCommit: () => Promise<void>;
+  /** Stages the Save and commit files and commits them with `message`. */
+  confirmQuickCommit: (message: string) => Promise<void>;
+  cancelQuickCommit: () => void;
+  setIdentityOpen: (open: boolean) => void;
   cancel: () => void;
   dismiss: () => void;
   reset: () => void;
@@ -146,6 +237,13 @@ export const useGit = create<GitState>((set, get) => {
 
   const currentBranch = () => get().overview?.repo?.branches.current ?? "the current branch";
 
+  let flashTimer: ReturnType<typeof setTimeout> | undefined;
+  const showFlash = (flash: string) => {
+    clearTimeout(flashTimer);
+    set({ flash });
+    flashTimer = setTimeout(() => set({ flash: null }), 4000);
+  };
+
   return {
     overview: null,
     allFiles: false,
@@ -161,6 +259,9 @@ export const useGit = create<GitState>((set, get) => {
     branchesOpen: false,
     remotesOpen: false,
     publishOpen: false,
+    quickCommit: null,
+    flash: null,
+    identityOpen: false,
 
     refresh: async () => {
       const ws = workspacePath();
@@ -378,6 +479,71 @@ export const useGit = create<GitState>((set, get) => {
     },
     init: () => op("init", (ws) => ipc.git.init(ws)),
 
+    saveAndCommit: async () => {
+      const app = useApp.getState();
+      const before = app.tabs.find((t) => t.key === app.activeTab);
+      if (!app.workspace || !before || savedTargets(before).length === 0) return;
+      if (get().busy) {
+        app.showError({ kind: "git", message: "Wait for the current Git operation to finish." });
+        return;
+      }
+      if (!(await app.saveTab(before.key))) return; // the editor shows why
+      // A rename re-keys the tab; it stays the active one.
+      const now = useApp.getState();
+      const active = now.tabs.find((t) => t.key === now.activeTab);
+      const after = active?.kind === before.kind ? active : before;
+
+      await get().refresh();
+      const overview = get().overview;
+      const repo = overview?.repo;
+      const notCommitted = (why: string) => now.showError({ kind: "git", message: `Saved. ${why}` });
+      if (!overview?.version) return notCommitted("Git isn't installed, so nothing was committed.");
+      if (!repo) return notCommitted("This workspace isn't in a Git repository, so nothing was committed.");
+      if (repo.status.merging) {
+        return notCommitted("A merge is in progress. Finish or abort it in Source control before committing.");
+      }
+      if (!repo.identity.name || !repo.identity.email) {
+        set({ identityOpen: true });
+        return;
+      }
+      const files = filesForSave(repo.status.files, repo.workspacePrefix, before, after);
+      if (!files.length) {
+        showFlash("Saved. Nothing new to commit.");
+        return;
+      }
+      const own = new Set(files.map((f) => f.path));
+      const otherStaged = repo.status.files.filter((f) => isStaged(f) && !own.has(f.path)).length + repo.otherStaged;
+      set({ quickCommit: { files, message: suggestMessage(after, files), otherStaged } });
+    },
+
+    confirmQuickCommit: async (message) => {
+      const quick = get().quickCommit;
+      const ws = workspacePath();
+      if (!quick || !ws || !message.trim() || get().busy) return;
+      set({ quickCommit: null, busy: "commit", error: null, notice: null });
+      let outcome: CommitOutcome | null = null;
+      try {
+        await ipc.git.stage(ws, quick.files.map((f) => f.path));
+        outcome = await ipc.git.commit(ws, message, false);
+      } catch (err) {
+        const e = toAppError(err);
+        if (e.kind !== "cancelled") useApp.getState().showError(e);
+      } finally {
+        set({ busy: null });
+        await get().refresh();
+      }
+      if (outcome?.outcome === "needsConfirmation") {
+        // The files stay staged; Source control shows the findings and "Commit anyway".
+        set({ pendingFindings: { message, amend: false, findings: outcome.findings } });
+        useApp.getState().openGit();
+      } else if (outcome) {
+        showFlash(`Committed ${outcome.short}.`);
+      }
+    },
+
+    cancelQuickCommit: () => set({ quickCommit: null }),
+    setIdentityOpen: (identityOpen) => set({ identityOpen }),
+
     cancel: () => void ipc.git.cancel(),
     dismiss: () => set({ error: null, notice: null }),
     reset: () =>
@@ -394,6 +560,8 @@ export const useGit = create<GitState>((set, get) => {
         pendingFindings: null,
         remotesOpen: false,
         publishOpen: false,
+        quickCommit: null,
+        identityOpen: false,
       }),
   };
 });

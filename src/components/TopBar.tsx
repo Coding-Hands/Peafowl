@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ChevronDown, FolderOpen, GitBranch, RefreshCw, Search, Settings, SlidersHorizontal } from "lucide-react";
+import { Check, ChevronDown, FolderOpen, GitBranch, RefreshCw, Search, Settings, SlidersHorizontal, UserRound } from "lucide-react";
 import { useGit } from "../store/git";
 import { selectRecent, selectedEnvironment, selectEnvironments, useApp } from "../store/app";
 import { cn, isMac, shortcutLabel } from "../lib/utils";
@@ -62,6 +62,7 @@ export function TopBar() {
 
       <div data-tauri-drag-region className="flex h-full min-w-max flex-1 basis-0 items-center justify-end gap-1">
         {workspace && <GitButton />}
+        {workspace && <IdentityBadge />}
         {workspace && <EnvironmentSelect />}
         {workspace && (
           <IconButton label={`Reload workspace (${shortcutLabel("Mod+R")})`} onClick={reloadWorkspace} disabled={busy} className="size-8">
@@ -211,6 +212,7 @@ function GitButton() {
   const contextVersion = useApp((s) => s.contextVersion);
   const openGit = useApp((s) => s.openGit);
   const overview = useGit((s) => s.overview);
+  const flash = useGit((s) => s.flash);
 
   useEffect(() => {
     useGit.getState().reset();
@@ -232,6 +234,22 @@ function GitButton() {
   else if (overview && !repo) label = "No repository";
   else if (repo) label = repo.status.detached ? "detached" : (repo.branches.current ?? repo.status.branch ?? "");
 
+  if (flash) {
+    return (
+      <button
+        type="button"
+        onClick={openGit}
+        title="Source control"
+        className="flex h-8 max-w-56 items-center gap-1.5 rounded-md px-2 text-ok hover:bg-hover"
+      >
+        <Check className="size-3.5 shrink-0" />
+        <span role="status" className="truncate">
+          {flash}
+        </span>
+      </button>
+    );
+  }
+
   return (
     <button
       type="button"
@@ -252,6 +270,62 @@ function GitButton() {
         </span>
       )}
     </button>
+  );
+}
+
+/** "Ann Lee" → "AL", "ann" → "A"; falls back to the email's first letter. */
+export function initials(name: string, email: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const first = (s: string | undefined) => (s ? Array.from(s)[0] : "");
+  const letters = words.length > 1 ? first(words[0]) + first(words[words.length - 1]) : first(words[0] ?? email.trim());
+  return letters.toUpperCase();
+}
+
+/**
+ * Who Git records as the author of commits, as initials. Hovering shows the
+ * name and email; clicking offers to change them. Warns when Git has no
+ * identity, before a commit fails on it.
+ */
+function IdentityBadge() {
+  const identity = useGit((s) => s.overview?.repo?.identity ?? null);
+  const openGit = useApp((s) => s.openGit);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  if (!identity) return null;
+
+  const missing = !identity.name || !identity.email;
+  const who = [identity.name, identity.email && `<${identity.email}>`].filter(Boolean).join(" ");
+  const label = missing ? "Git identity not set: commits will fail" : `Committing as ${who}`;
+  const entries: MenuEntry[] = [
+    ...(missing ? [] : [{ label: who, onSelect: () => {}, disabled: true }, { separator: true as const }]),
+    { label: missing ? "Set name and email…" : "Change name and email…", onSelect: () => useGit.getState().setIdentityOpen(true) },
+    { label: "Open Source control", onSelect: openGit },
+  ];
+
+  return (
+    <>
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={!!menu}
+        aria-label={label}
+        title={label}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          setMenu({ x: r.left, y: r.bottom + 2 });
+        }}
+        className="flex size-8 items-center justify-center rounded-md hover:bg-hover"
+      >
+        <span
+          className={cn(
+            "flex size-6 items-center justify-center rounded-full text-[10px] font-semibold",
+            missing ? "border border-dashed border-warn text-warn" : "bg-accent/15 text-accent",
+          )}
+        >
+          {missing ? <UserRound className="size-3.5" /> : initials(identity.name, identity.email)}
+        </span>
+      </button>
+      {menu && <ContextMenu {...menu} entries={entries} label="Git identity" onClose={() => setMenu(null)} />}
+    </>
   );
 }
 

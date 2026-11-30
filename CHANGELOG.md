@@ -7,6 +7,15 @@ notes of the GitHub release, so paste each entry there too.
 
 ## [Unreleased]
 
+### Added
+
+- **Save and commit** (`Mod+Shift+S` or the command palette): save, then
+  commit just the files that save changed, with a suggested message. The
+  secret scan still runs before the commit.
+- **Git identity in the top bar:** your initials show who commits are
+  recorded as; hover for the name and email, click to change them. A
+  warning shows when Git has no name or email yet.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

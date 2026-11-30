@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { confirmDiscardAll, useApp } from "./store/app";
+import { useGit } from "./store/git";
 import { resolveTheme } from "./lib/utils";
 
 const DARK_QUERY = "(prefers-color-scheme: dark)";
@@ -33,13 +34,21 @@ function modalOpen(): boolean {
  *   Mod+O      open workspace      Mod+R  reload workspace
  *   Mod+N      new request         Mod+W  close tab
  *   Mod+Enter  send request        Mod+S  save request
+ *   Mod+Shift+S  save and commit
  */
 export function useGlobalShortcuts() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const s = useApp.getState();
       const key = e.key.toLowerCase();
+
+      if (e.shiftKey) {
+        if (key !== "s") return;
+        e.preventDefault();
+        if (!s.paletteOpen && !modalOpen()) void useGit.getState().saveAndCommit();
+        return;
+      }
 
       if (key === "k") {
         e.preventDefault();

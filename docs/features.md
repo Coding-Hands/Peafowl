@@ -114,6 +114,15 @@ workspace, see the [workspace format](workspace-format.md).
   to the trash), diffs, commit or amend the last commit (until it's pushed),
   ahead/behind, fetch, pull and push. Initialize a repository, or clone one
   from the welcome screen.
+- Save and commit (`Mod+Shift+S` or the palette): saves the open request,
+  collection, folder, environment or workspace settings, then offers to
+  commit just the files that save changed, with a suggested message. Files
+  already staged are committed too, and the dialog says how many. The
+  secret scan runs as usual; if it finds something, Source control opens
+  with the findings.
+- The top bar shows who Git records as the author of your commits, as
+  initials (hover for the name and email). Click it to change them, saved
+  in your global Git config. It warns when no name or email is set.
 - Remotes: add, rename, change the URL of and remove remotes (the cloud
   button, "Add remote…" when there is none, or the palette). A new branch is
   published on its first push; with several remotes you choose where. A
@@ -257,6 +266,7 @@ cookie jar, HTML preview, client certificates and manual proxy settings.
 | `Mod+K` | Command palette (search requests and commands) |
 | `Mod+Enter` | Send request (also `Enter` in the URL field) |
 | `Mod+S` | Save request |
+| `Mod+Shift+S` | Save and commit the saved files |
 | `Mod+N` | New scratch request |
 | `Mod+O` | Open workspace |
 | `Mod+R` | Reload workspace from disk |
