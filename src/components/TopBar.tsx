@@ -51,7 +51,18 @@ export function TopBar() {
         {!(mac && native) && <AppMark />}
         <StageBadge className="mr-1" />
         {workspace ? (
-          <WorkspaceMenu />
+          <>
+            <WorkspaceMenu />
+            {/* Beside the workspace it re-reads, away from Git's sync counts. */}
+            <IconButton
+              label={`Reload workspace from disk (${shortcutLabel("Mod+R")})`}
+              onClick={reloadWorkspace}
+              disabled={busy}
+              className="size-7 shrink-0"
+            >
+              <RefreshCw className={busy ? "size-3.5 animate-spin" : "size-3.5"} />
+            </IconButton>
+          </>
         ) : (
           <button
             type="button"
@@ -79,11 +90,6 @@ export function TopBar() {
         {workspace && <GitButton />}
         {workspace && <IdentityBadge />}
         {workspace && <EnvironmentSelect />}
-        {workspace && (
-          <IconButton label={`Reload workspace (${shortcutLabel("Mod+R")})`} onClick={reloadWorkspace} disabled={busy} className="size-8">
-            <RefreshCw className={busy ? "size-4 animate-spin" : "size-4"} />
-          </IconButton>
-        )}
         <IconButton
           label={`Settings (${shortcutLabel("Mod+,")})`}
           onClick={() => setSettingsOpen(true)}
@@ -99,7 +105,8 @@ export function TopBar() {
 
 /**
  * The open workspace's name. Opens a menu to switch to a recent workspace,
- * open, create or clone one, or close it and go back to the start screen.
+ * open, create or clone one, reload it from disk, or close it and go back to
+ * the start screen.
  */
 function WorkspaceMenu() {
   const workspace = useApp((s) => s.workspace);
@@ -116,6 +123,7 @@ function WorkspaceMenu() {
     { label: "New workspace…", onSelect: () => void a.createWorkspaceWithPicker() },
     { label: "Clone repository…", onSelect: () => a.setCloneOpen(true) },
     { separator: true },
+    { label: "Reload from disk", shortcut: shortcutLabel("Mod+R"), onSelect: () => void a.reloadWorkspace() },
     { label: "Close workspace", onSelect: () => void a.closeWorkspace() },
   ];
 
