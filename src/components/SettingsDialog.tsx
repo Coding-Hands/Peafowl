@@ -1,8 +1,8 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { useEffect, useState, type FormEvent } from "react";
-import { Monitor, Moon, Sun, Trash2 } from "lucide-react";
-import { selectGitHosts, useApp } from "../store/app";
-import { ipc, toAppError } from "../lib/ipc";
+import { FolderOpen, Monitor, Moon, Sun, Trash2 } from "lucide-react";
+import { selectGitHosts, selectSshKeys, useApp } from "../store/app";
+import { ipc, pickFile, toAppError } from "../lib/ipc";
 import { releaseStageLabel } from "../lib/release";
 import type { Theme } from "../lib/types";
 import { cn } from "../lib/utils";
@@ -45,6 +45,7 @@ export function SettingsDialog() {
         </div>
       </fieldset>
       <GitTokens />
+      <SshKeys />
       <Updates />
       <CrashReports />
       <p className="mt-4 text-xs text-muted">
@@ -221,6 +222,90 @@ function GitTokens() {
         />
         <Button type="submit" className="h-7 text-xs" disabled={!host.trim() || !token.trim()}>
           Save token
+        </Button>
+      </form>
+    </fieldset>
+  );
+}
+
+/** Passphrases for SSH keys, kept in the OS credential store. */
+function SshKeys() {
+  const keys = useApp(selectSshKeys);
+  const showError = useApp((s) => s.showError);
+  const [path, setPath] = useState("");
+  const [passphrase, setPassphrase] = useState("");
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      useApp.setState({ settings: await ipc.git.setSshPassphrase(path, passphrase) });
+      setPath("");
+      setPassphrase("");
+    } catch (err) {
+      showError(toAppError(err));
+    }
+  };
+
+  return (
+    <fieldset className="mt-5">
+      <legend className="mb-1 font-medium">SSH key passphrases</legend>
+      <p className="mb-2 text-xs text-muted">
+        Optional. Keys loaded in ssh-agent already work. For a key with a passphrase that isn't in an agent, save the
+        passphrase here so fetch, pull and push over SSH can unlock it. Passphrases are stored in your OS credential store.
+      </p>
+      {keys.length > 0 && (
+        <ul className="mb-2 divide-y divide-line rounded-md border border-line" aria-label="Stored SSH keys">
+          {keys.map((k) => (
+            <li key={k} className="flex items-center gap-2 px-2.5 py-1.5">
+              <span className="truncate font-mono text-xs" title={k}>
+                {k}
+              </span>
+              <IconButton
+                label={`Remove passphrase for ${k}`}
+                className="ml-auto size-6 shrink-0"
+                onClick={async () => {
+                  try {
+                    useApp.setState({ settings: await ipc.git.removeSshPassphrase(k) });
+                  } catch (err) {
+                    showError(toAppError(err));
+                  }
+                }}
+              >
+                <Trash2 className="size-3.5" />
+              </IconButton>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form onSubmit={save} className="grid grid-cols-[1fr_auto] gap-2 text-xs">
+        <input
+          value={path}
+          onChange={(e) => setPath(e.target.value)}
+          placeholder="Private key file, e.g. ~/.ssh/id_ed25519"
+          aria-label="SSH key file"
+          spellCheck={false}
+          className="h-7 rounded border border-line bg-surface px-1.5 font-mono"
+        />
+        <Button
+          className="h-7 text-xs"
+          onClick={async () => {
+            const file = await pickFile("Choose your SSH private key");
+            if (file) setPath(file);
+          }}
+        >
+          <FolderOpen className="size-3.5" /> Browse
+        </Button>
+        <input
+          type="password"
+          value={passphrase}
+          onChange={(e) => setPassphrase(e.target.value)}
+          placeholder="Passphrase"
+          aria-label="SSH key passphrase"
+          autoComplete="off"
+          className="h-7 rounded border border-line bg-surface px-1.5"
+        />
+        <Button type="submit" className="h-7 text-xs" disabled={!path.trim() || !passphrase}>
+          Save passphrase
         </Button>
       </form>
     </fieldset>

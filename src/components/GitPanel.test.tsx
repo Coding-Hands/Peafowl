@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { FileChange, GitOverview } from "../lib/types";
+import type { FileChange, GitOverview, RepoInfo } from "../lib/types";
 
 const gitMock = vi.hoisted(() => ({
   overview: vi.fn(),
@@ -10,6 +10,27 @@ const gitMock = vi.hoisted(() => ({
   unstage: vi.fn(),
   commit: vi.fn(),
   pull: vi.fn(),
+  push: vi.fn(),
+  fetch: vi.fn(),
+  addRemote: vi.fn(),
+  updateRemote: vi.fn(),
+  removeRemote: vi.fn(),
+  setUpstream: vi.fn(),
+  switchBranch: vi.fn(),
+  deleteBranch: vi.fn(),
+  renameBranch: vi.fn(),
+  deleteRemoteBranch: vi.fn(),
+  mergeBranch: vi.fn(),
+  stashPush: vi.fn(),
+  stashApply: vi.fn(),
+  stashDrop: vi.fn(),
+  show: vi.fn(),
+  lastCommitMessage: vi.fn(),
+  resolveConflict: vi.fn(),
+  markResolved: vi.fn(),
+  openFile: vi.fn(),
+  setSshPassphrase: vi.fn(),
+  removeSshPassphrase: vi.fn(),
   mergeUpstream: vi.fn(),
   setToken: vi.fn(),
   removeToken: vi.fn(),
@@ -36,8 +57,13 @@ const { repoNameFromUrl } = await import("./CloneDialog");
 const { SettingsDialog } = await import("./SettingsDialog");
 const { useApp } = await import("../store/app");
 const { useGit } = await import("../store/git");
+const { confirmDialog } = await import("../lib/ipc");
 
-const overview = (files: FileChange[]): GitOverview => ({
+const branch = (name: string, upstream: string | null = null) => ({ name, upstream, ahead: 0, behind: 0, gone: false });
+
+const origin = { name: "origin", fetchUrl: "https://example.com/r.git", pushUrl: "https://example.com/r.git" };
+
+const overview = (files: FileChange[], patch: Partial<RepoInfo> = {}): GitOverview => ({
   version: "2.48.1",
   versionOk: true,
   repo: {
@@ -45,18 +71,31 @@ const overview = (files: FileChange[]): GitOverview => ({
     workspacePrefix: "ws",
     status: { branch: "main", detached: false, upstream: "origin/main", ahead: 1, behind: 0, merging: false, files },
     otherStaged: 0,
-    branches: { current: "main", local: [{ name: "main", upstream: "origin/main" }], remote: ["origin/main"] },
+    branches: { current: "main", local: [{ name: "main", upstream: "origin/main", ahead: 1, behind: 0, gone: false }], remote: ["origin/main"] },
     identity: { name: "Ann", email: "ann@example.com" },
-    remoteUrl: "https://example.com/r.git",
+    remoteUrl: origin.fetchUrl,
+    remotes: [origin],
+    stashes: [],
+    ...patch,
   },
 });
+
+/** A repository whose branch has no upstream. */
+const unpublished = (patch: Partial<RepoInfo>) => {
+  const o = overview([], patch);
+  o.repo!.status = { ...o.repo!.status, upstream: null, ahead: 0 };
+  o.repo!.branches = { current: "main", local: [{ name: "main", upstream: null, ahead: 0, behind: 0, gone: false }], remote: [], ...patch.branches };
+  return o;
+};
 
 beforeEach(() => {
   vi.resetAllMocks();
   useGit.getState().reset();
   useApp.setState({
     workspace: { id: "w", name: "W", description: null, path: "/repo/ws", collections: [], environments: [], warnings: [] },
-    settings: { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], trustedWorkspaces: [], skipUpdateChecks: true },
+    settings: { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], sshKeys: [], trustedWorkspaces: [], skipUpdateChecks: true },
+    // Operations that change files re-read the workspace; keep the test workspace.
+    refreshFromDisk: async () => {},
   });
   gitMock.log.mockResolvedValue([]);
   gitMock.diff.mockResolvedValue("");
@@ -75,6 +114,22 @@ describe("SettingsDialog", () => {
     useApp.setState({ settingsOpen: true });
     render(<SettingsDialog />);
     expect(screen.getByLabelText("Git access token")).toBeInTheDocument();
+  });
+});
+
+describe("SettingsDialog SSH keys", () => {
+  it("saves an SSH key passphrase", async () => {
+    const saved = { ...useApp.getState().settings!, sshKeys: ["~/.ssh/id_ed25519"] };
+    gitMock.setSshPassphrase.mockResolvedValue(saved);
+    useApp.setState({ settingsOpen: true });
+    render(<SettingsDialog />);
+    fireEvent.change(screen.getByLabelText("SSH key file"), { target: { value: "~/.ssh/id_ed25519" } });
+    fireEvent.change(screen.getByLabelText("SSH key passphrase"), { target: { value: "hunter2" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save passphrase" }));
+    });
+    expect(gitMock.setSshPassphrase).toHaveBeenCalledWith("~/.ssh/id_ed25519", "hunter2");
+    expect(within(screen.getByRole("list", { name: "Stored SSH keys" })).getByText("~/.ssh/id_ed25519")).toBeInTheDocument();
   });
 });
 
@@ -120,7 +175,7 @@ describe("GitPanel", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Commit anyway" }));
     });
-    expect(gitMock.commit).toHaveBeenLastCalledWith("/repo/ws", "Update", true);
+    expect(gitMock.commit).toHaveBeenLastCalledWith("/repo/ws", "Update", true, false);
     expect(useGit.getState().notice).toBe("Committed abc123.");
   });
 
@@ -134,6 +189,218 @@ describe("GitPanel", () => {
       fireEvent.click(screen.getByRole("button", { name: /Pull/ }));
     });
     expect(screen.getByRole("button", { name: "Merge remote changes" })).toBeInTheDocument();
+  });
+
+  it("adds a remote when there is none, then fetches", async () => {
+    gitMock.overview.mockResolvedValue(unpublished({ remoteUrl: null, remotes: [] }));
+    gitMock.addRemote.mockResolvedValue(undefined);
+    gitMock.fetch.mockResolvedValue(undefined);
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    expect(screen.getByRole("button", { name: /Push/ })).toBeDisabled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Add remote…" }));
+    });
+    const dialog = screen.getByRole("dialog", { name: "Remotes" });
+    const form = within(dialog).getByRole("region", { name: "Add remote" });
+    expect(within(form).getByLabelText("Name")).toHaveValue("origin");
+    fireEvent.change(within(form).getByLabelText("URL"), { target: { value: " git@example.com:team/apis.git " } });
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Add remote" }));
+    });
+    expect(gitMock.addRemote).toHaveBeenCalledWith("/repo/ws", "origin", "git@example.com:team/apis.git");
+    expect(gitMock.fetch).toHaveBeenCalledWith("/repo/ws");
+  });
+
+  it("shows remote errors inside the dialog", async () => {
+    gitMock.overview.mockResolvedValue(overview([]));
+    gitMock.updateRemote.mockRejectedValue({ kind: "invalidInput", message: "Don't put a password or token in the remote URL" });
+    useGit.setState({ remotesOpen: true });
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    const dialog = screen.getByRole("dialog", { name: "Remotes" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Edit origin" }));
+    const list = within(dialog).getByRole("list", { name: "Remotes" });
+    fireEvent.change(within(list).getByLabelText("URL"), { target: { value: "https://me:tok@example.com/r.git" } });
+    await act(async () => {
+      fireEvent.click(within(list).getByRole("button", { name: "Save" }));
+    });
+    expect(gitMock.updateRemote).toHaveBeenCalledWith("/repo/ws", "origin", null, "https://me:tok@example.com/r.git");
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("password or token");
+  });
+
+  it("asks which remote to publish to when there are several", async () => {
+    const backup = { name: "backup", fetchUrl: "/srv/b.git", pushUrl: "/srv/b.git" };
+    gitMock.overview.mockResolvedValue(unpublished({ remotes: [backup, origin] }));
+    gitMock.push.mockResolvedValue(undefined);
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Push/ }));
+    });
+    const dialog = screen.getByRole("dialog", { name: "Publish branch" });
+    expect(within(dialog).getByRole("radio", { name: /origin/ })).toBeChecked();
+    fireEvent.click(within(dialog).getByRole("radio", { name: /backup/ }));
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Publish" }));
+    });
+    expect(gitMock.push).toHaveBeenCalledWith("/repo/ws", "backup");
+  });
+
+  it("offers to track a remote branch with the same name", async () => {
+    gitMock.overview.mockResolvedValue(unpublished({ branches: { current: "main", local: [], remote: ["origin/main"] } }));
+    gitMock.setUpstream.mockResolvedValue(undefined);
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Track origin/main" }));
+    });
+    expect(gitMock.setUpstream).toHaveBeenCalledWith("/repo/ws", "origin/main");
+  });
+
+  it("deletes an unmerged branch only after confirming", async () => {
+    gitMock.overview.mockResolvedValue(
+      overview([], { branches: { current: "main", local: [branch("feature"), branch("main", "origin/main")], remote: ["origin/main"] } }),
+    );
+    gitMock.deleteBranch
+      .mockRejectedValueOnce({ kind: "gitNotMerged", message: "The branch feature has unmerged commits." })
+      .mockResolvedValueOnce(undefined);
+    vi.mocked(confirmDialog).mockResolvedValue(true);
+    useGit.setState({ branchesOpen: true });
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    const dialog = screen.getByRole("dialog", { name: "Branches" });
+    expect(within(dialog).getByRole("button", { name: "Can't delete the current branch" })).toBeDisabled();
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete feature" }));
+    });
+    expect(confirmDialog).toHaveBeenCalledWith(expect.stringContaining("Delete it anyway?"), "Delete branch", "Delete anyway");
+    expect(gitMock.deleteBranch.mock.calls).toEqual([
+      ["/repo/ws", "feature", false],
+      ["/repo/ws", "feature", true],
+    ]);
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
+
+  it("checks out a remote branch as a local tracking branch", async () => {
+    gitMock.overview.mockResolvedValue(
+      overview([], { branches: { current: "main", local: [branch("main", "origin/main")], remote: ["origin/main", "origin/dev"] } }),
+    );
+    gitMock.switchBranch.mockResolvedValue(undefined);
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByRole("combobox", { name: "Branch" }), { target: { value: "origin/dev" } });
+    });
+    expect(gitMock.switchBranch).toHaveBeenCalledWith("/repo/ws", "dev", false, "origin/dev");
+  });
+
+  it("offers to stash when local changes block a switch", async () => {
+    gitMock.overview.mockResolvedValue(
+      overview([], { branches: { current: "main", local: [branch("feature"), branch("main", "origin/main")], remote: [] } }),
+    );
+    gitMock.switchBranch.mockRejectedValue({ kind: "gitLocalChanges", message: "Your local changes would be overwritten." });
+    gitMock.stashPush.mockResolvedValue(true);
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByRole("combobox", { name: "Branch" }), { target: { value: "feature" } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Stash my changes/ }));
+    });
+    expect(gitMock.stashPush).toHaveBeenCalledWith("/repo/ws", "");
+    expect(useGit.getState().notice).toMatch(/Stashed your changes/);
+  });
+
+  it("restores a stash", async () => {
+    gitMock.overview.mockResolvedValue(overview([], { stashes: [{ index: 0, message: "On main: wip", date: "2026-11-30T10:00:00Z" }] }));
+    gitMock.stashApply.mockResolvedValue(false);
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    const stashes = screen.getByRole("region", { name: "Stashes" });
+    await act(async () => {
+      fireEvent.click(within(stashes).getByRole("button", { name: "Restore and remove: On main: wip" }));
+    });
+    expect(gitMock.stashApply).toHaveBeenCalledWith("/repo/ws", 0, true);
+  });
+
+  it("amends the last commit, but not once it's pushed", async () => {
+    gitMock.overview.mockResolvedValue(overview([]));
+    gitMock.lastCommitMessage.mockResolvedValue("Old message");
+    gitMock.commit.mockResolvedValue({ outcome: "committed", short: "def456" });
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("checkbox", { name: /Amend last commit/ }));
+    });
+    expect(screen.getByLabelText("Commit message")).toHaveValue("Old message");
+    fireEvent.change(screen.getByLabelText("Commit message"), { target: { value: "New message" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Amend last commit/ }));
+    });
+    expect(gitMock.commit).toHaveBeenCalledWith("/repo/ws", "New message", false, true);
+
+    const pushed = overview([]);
+    pushed.repo!.status.ahead = 0;
+    gitMock.overview.mockResolvedValue(pushed);
+    await act(async () => {
+      await useGit.getState().refresh();
+    });
+    expect(screen.getByRole("checkbox", { name: /Amend last commit \(already pushed\)/ })).toBeDisabled();
+  });
+
+  it("shows a commit from the history", async () => {
+    gitMock.overview.mockResolvedValue(overview([]));
+    const hash = "abc1234def5678abc1234def5678abc1234def56";
+    gitMock.log.mockResolvedValue([{ hash, short: "abc1234", author: "Ann", date: "2026-11-30T10:00:00Z", subject: "Add requests" }]);
+    gitMock.show.mockResolvedValue("commit abc\n+added line\n");
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    fireEvent.click(screen.getByRole("button", { name: /History/ }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Add requests/ }));
+    });
+    expect(gitMock.show).toHaveBeenCalledWith("/repo/ws", hash);
+    expect(screen.getByText("Commit abc1234 — Add requests")).toBeInTheDocument();
+    expect(screen.getByText("+added line")).toBeInTheDocument();
+  });
+
+  it("resolves conflicts and refuses files that still have markers", async () => {
+    const o = overview([
+      { path: "ws/a.request.json", origPath: null, index: "U", worktree: "U", untracked: false, conflicted: true },
+      { path: "ws/b.request.json", origPath: null, index: "D", worktree: "U", untracked: false, conflicted: true },
+    ]);
+    o.repo!.status.merging = true;
+    gitMock.overview.mockResolvedValue(o);
+    gitMock.resolveConflict.mockResolvedValue(undefined);
+    gitMock.markResolved.mockRejectedValue({ kind: "invalidInput", message: "ws/a.request.json still has conflict markers" });
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    expect(screen.getByText(/conflicts in 2 files/)).toBeInTheDocument();
+    const a = screen.getByRole("group", { name: "Resolve ws/a.request.json" });
+    const b = screen.getByRole("group", { name: "Resolve ws/b.request.json" });
+    expect(screen.getByText("Deleted by you, changed by them")).toBeInTheDocument();
+    expect(within(b).queryByRole("button", { name: /Open/ })).toBeNull();
+    await act(async () => {
+      fireEvent.click(within(a).getByRole("button", { name: "Keep theirs" }));
+    });
+    expect(gitMock.resolveConflict).toHaveBeenCalledWith("/repo/ws", "ws/a.request.json", "theirs");
+    await act(async () => {
+      fireEvent.click(within(a).getByRole("button", { name: /Mark resolved/ }));
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("still has conflict markers");
   });
 
   it("explains when Git is missing", async () => {

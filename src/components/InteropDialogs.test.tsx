@@ -60,7 +60,7 @@ beforeEach(() => {
   useEditors.getState().reset();
   useApp.setState({
     workspace,
-    settings: { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], trustedWorkspaces: ["/ws"], skipUpdateChecks: true },
+    settings: { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], sshKeys: [], trustedWorkspaces: ["/ws"], skipUpdateChecks: true },
     interopImport: null,
     exportTarget: null,
     tabs: [],

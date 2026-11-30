@@ -43,7 +43,7 @@ const outcome = (o: Record<string, unknown>) => ({
   ...o,
 });
 
-const settings: Settings = { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], trustedWorkspaces: [], skipUpdateChecks: true };
+const settings: Settings = { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], sshKeys: [], trustedWorkspaces: [], skipUpdateChecks: true };
 
 const request = (path: string) => ({
   kind: "request" as const,
@@ -327,7 +327,7 @@ describe("tabs", () => {
 describe("environments, tree operations and docs", () => {
   it("sends with the selected environment", async () => {
     await openOne();
-    useApp.setState({ settings: { ...settings, selectedEnvironments: { "/ws": "environments/Dev.json" }, gitHosts: [], trustedWorkspaces: [], skipUpdateChecks: true } });
+    useApp.setState({ settings: { ...settings, selectedEnvironments: { "/ws": "environments/Dev.json" }, gitHosts: [], sshKeys: [], trustedWorkspaces: [], skipUpdateChecks: true } });
     ipcMock.sendRequest.mockResolvedValue(outcome({ response: { status: 200 } }));
     useApp.getState().sendTab(ONE);
     await vi.waitFor(() => expect(ipcMock.sendRequest).toHaveBeenCalled());

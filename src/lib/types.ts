@@ -20,6 +20,8 @@ export interface Settings {
   selectedEnvironments: Record<string, string>;
   /** HTTPS Git hosts with an app-stored access token. */
   gitHosts: GitHost[];
+  /** SSH key files with an app-stored passphrase. */
+  sshKeys: string[];
   /** Workspaces whose scripts may run. */
   trustedWorkspaces: string[];
   /** Don't check for updates at startup. */
@@ -62,8 +64,25 @@ export interface GitStatus {
 
 export interface GitBranches {
   current: string | null;
-  local: { name: string; upstream: string | null }[];
+  local: GitBranch[];
   remote: string[];
+}
+
+export interface GitBranch {
+  name: string;
+  upstream: string | null;
+  /** Commits not yet on the upstream / on the upstream but not here. */
+  ahead: number;
+  behind: number;
+  /** The upstream branch was deleted on the remote. */
+  gone: boolean;
+}
+
+export interface GitStash {
+  /** N in stash@{N}. */
+  index: number;
+  message: string;
+  date: string;
 }
 
 export interface RepoInfo {
@@ -73,7 +92,16 @@ export interface RepoInfo {
   otherStaged: number;
   branches: GitBranches;
   identity: { name: string; email: string };
+  /** URL of the default remote (the upstream's, else origin, else the first). */
   remoteUrl: string | null;
+  remotes: GitRemote[];
+  stashes: GitStash[];
+}
+
+export interface GitRemote {
+  name: string;
+  fetchUrl: string;
+  pushUrl: string;
 }
 
 export interface GitOverview {
@@ -582,6 +610,8 @@ export type AppErrorKind =
   | "gitMissing"
   | "gitDiverged"
   | "gitIdentityMissing"
+  | "gitNotMerged"
+  | "gitLocalChanges"
   | "unknown";
 
 export interface AppError {

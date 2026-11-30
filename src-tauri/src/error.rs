@@ -83,6 +83,16 @@ pub enum AppError {
 
     #[error("Git doesn't know who you are yet. Set your name and email for commits.")]
     GitIdentityMissing,
+
+    /// `git branch -d` refused: the branch has unmerged commits.
+    #[error(
+        "The branch \"{0}\" has commits that aren't merged anywhere else. Deleting it loses them."
+    )]
+    GitNotMerged(String),
+
+    /// Local changes are in the way of a switch, merge or stash apply.
+    #[error("{0}")]
+    GitLocalChanges(String),
 }
 
 impl AppError {
@@ -109,6 +119,8 @@ impl AppError {
             AppError::GitMissing => "gitMissing",
             AppError::GitDiverged => "gitDiverged",
             AppError::GitIdentityMissing => "gitIdentityMissing",
+            AppError::GitNotMerged(_) => "gitNotMerged",
+            AppError::GitLocalChanges(_) => "gitLocalChanges",
         }
     }
 }

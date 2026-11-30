@@ -18,7 +18,7 @@ vi.mock("../lib/ipc", async (importOriginal) => {
 });
 
 const { useApp } = await import("./app");
-const settings = { theme: "system" as const, recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], trustedWorkspaces: [], skipUpdateChecks: false };
+const settings = { theme: "system" as const, recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], sshKeys: [], trustedWorkspaces: [], skipUpdateChecks: false };
 
 beforeEach(() => {
   vi.clearAllMocks();

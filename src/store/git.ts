@@ -9,7 +9,24 @@ export interface SelectedFile {
   untracked: boolean;
 }
 
-type Op = "refresh" | "fetch" | "pull" | "push" | "merge" | "abort" | "commit" | "switch" | "stage" | "discard" | "init" | "clone";
+type Op =
+  | "refresh"
+  | "fetch"
+  | "pull"
+  | "push"
+  | "merge"
+  | "abort"
+  | "commit"
+  | "switch"
+  | "stage"
+  | "discard"
+  | "init"
+  | "clone"
+  | "remote"
+  | "branch"
+  | "stash";
+
+const LOG_PAGE = 50;
 
 interface GitState {
   overview: GitOverview | null;
@@ -20,9 +37,19 @@ interface GitState {
   notice: string | null;
   selected: SelectedFile | null;
   diff: string | null;
+  /** Hash of the commit shown in the diff pane (instead of a changed file). */
+  selectedCommit: string | null;
   log: GitCommit[];
+  /** The last history page was shorter than a full page. */
+  logComplete: boolean;
   /** Secret findings waiting for the user to confirm or cancel a commit. */
-  pendingFindings: { message: string; findings: SecretFinding[] } | null;
+  pendingFindings: { message: string; amend: boolean; findings: SecretFinding[] } | null;
+  /** The Branches dialog is open. */
+  branchesOpen: boolean;
+  /** The Remotes dialog is open. */
+  remotesOpen: boolean;
+  /** The "Publish branch to" dialog is open (no upstream, several remotes). */
+  publishOpen: boolean;
 
   refresh: () => Promise<void>;
   setAllFiles: (all: boolean) => Promise<void>;
@@ -30,14 +57,38 @@ interface GitState {
   stage: (paths: string[]) => Promise<void>;
   unstage: (paths: string[]) => Promise<void>;
   discard: (files: FileChange[]) => Promise<void>;
-  commit: (message: string, confirmed?: boolean) => Promise<boolean>;
+  commit: (message: string, confirmed?: boolean, amend?: boolean) => Promise<boolean>;
+  selectCommit: (hash: string | null) => Promise<void>;
+  loadMoreLog: () => Promise<void>;
   cancelCommit: () => void;
   fetch: () => Promise<void>;
   pull: () => Promise<void>;
-  push: () => Promise<void>;
+  /** Pushes; a branch without an upstream is published to `remote` (or the default remote). */
+  push: (remote?: string | null) => Promise<void>;
+  setUpstream: (upstream: string) => Promise<void>;
+  setRemotesOpen: (open: boolean) => void;
+  setPublishOpen: (open: boolean) => void;
+  /** Remote management for the Remotes dialog: errors are returned, not shown in the panel. */
+  addRemote: (name: string, url: string) => Promise<AppError | null>;
+  updateRemote: (name: string, newName: string | null, url: string | null) => Promise<AppError | null>;
+  removeRemote: (name: string) => Promise<AppError | null>;
   mergeUpstream: () => Promise<void>;
   abortMerge: () => Promise<void>;
-  switchBranch: (name: string, create: boolean) => Promise<void>;
+  /** With `track` ("origin/x"), creates local branch `name` tracking it. */
+  switchBranch: (name: string, create: boolean, track?: string | null) => Promise<void>;
+  setBranchesOpen: (open: boolean) => void;
+  /** Branch management for the Branches dialog: errors are returned, not shown in the panel. */
+  deleteBranch: (name: string) => Promise<AppError | null>;
+  renameBranch: (oldName: string, newName: string) => Promise<AppError | null>;
+  deleteRemoteBranch: (remoteBranch: string) => Promise<AppError | null>;
+  mergeBranch: (name: string) => Promise<AppError | null>;
+  stash: () => Promise<void>;
+  applyStash: (index: number, pop: boolean) => Promise<void>;
+  dropStash: (index: number) => Promise<void>;
+  /** Keeps one side of a conflicted file ("ours" is the current branch). */
+  resolveConflict: (path: string, side: "ours" | "theirs") => Promise<void>;
+  markResolved: (path: string) => Promise<void>;
+  openFile: (path: string) => Promise<void>;
   init: () => Promise<void>;
   cancel: () => void;
   dismiss: () => void;
@@ -70,6 +121,31 @@ export const useGit = create<GitState>((set, get) => {
     }
   }
 
+  /** Like `op`, but returns the error to the caller (a dialog) instead of showing it in the panel. */
+  async function quiet(
+    action: (ws: string) => Promise<void>,
+    kind: Op = "remote",
+    changesFiles = false,
+  ): Promise<AppError | null> {
+    const ws = workspacePath();
+    if (!ws) return null;
+    if (get().busy) return { kind: "git", message: "Wait for the current Git operation to finish." };
+    set({ busy: kind, error: null, notice: null });
+    try {
+      await action(ws);
+      return null;
+    } catch (err) {
+      const e = toAppError(err);
+      return e.kind === "cancelled" ? null : e;
+    } finally {
+      set({ busy: null });
+      if (changesFiles) await useApp.getState().refreshFromDisk();
+      await get().refresh();
+    }
+  }
+
+  const currentBranch = () => get().overview?.repo?.branches.current ?? "the current branch";
+
   return {
     overview: null,
     allFiles: false,
@@ -78,16 +154,23 @@ export const useGit = create<GitState>((set, get) => {
     notice: null,
     selected: null,
     diff: null,
+    selectedCommit: null,
     log: [],
+    logComplete: true,
     pendingFindings: null,
+    branchesOpen: false,
+    remotesOpen: false,
+    publishOpen: false,
 
     refresh: async () => {
       const ws = workspacePath();
       if (!ws) return;
       try {
         const overview = await ipc.git.overview(ws, get().allFiles);
-        const log = overview.repo ? await ipc.git.log(ws, get().allFiles) : [];
-        set({ overview, log });
+        // Keep as many history entries as were loaded ("Load more").
+        const limit = Math.max(LOG_PAGE, get().log.length);
+        const log = overview.repo ? await ipc.git.log(ws, get().allFiles, 0, limit) : [];
+        set({ overview, log, logComplete: log.length < limit });
         // Keep the diff in sync, or clear it if the file is no longer changed.
         const sel = get().selected;
         if (sel) {
@@ -109,7 +192,7 @@ export const useGit = create<GitState>((set, get) => {
 
     select: async (file) => {
       const ws = workspacePath();
-      set({ selected: file, diff: null });
+      set({ selected: file, selectedCommit: null, diff: null });
       if (!file || !ws) return;
       try {
         set({ diff: await ipc.git.diff(ws, file.path, file.staged, file.untracked) });
@@ -142,18 +225,41 @@ export const useGit = create<GitState>((set, get) => {
       );
     },
 
-    commit: async (message, confirmed = false) => {
+    commit: async (message, confirmed = false, amend = false) => {
       let committed = false;
       await op("commit", async (ws) => {
-        const result = await ipc.git.commit(ws, message, confirmed);
+        const result = await ipc.git.commit(ws, message, confirmed, amend);
         if (result.outcome === "needsConfirmation") {
-          set({ pendingFindings: { message, findings: result.findings } });
+          set({ pendingFindings: { message, amend, findings: result.findings } });
         } else {
-          set({ pendingFindings: null, notice: `Committed ${result.short}.` });
+          set({ pendingFindings: null, notice: `${amend ? "Amended" : "Committed"} ${result.short}.` });
           committed = true;
         }
       });
       return committed;
+    },
+
+    selectCommit: async (hash) => {
+      const ws = workspacePath();
+      set({ selectedCommit: hash, selected: null, diff: null });
+      if (!hash || !ws) return;
+      try {
+        const diff = await ipc.git.show(ws, hash);
+        if (get().selectedCommit === hash) set({ diff });
+      } catch (err) {
+        set({ error: toAppError(err) });
+      }
+    },
+
+    loadMoreLog: async () => {
+      const ws = workspacePath();
+      if (!ws) return;
+      try {
+        const more = await ipc.git.log(ws, get().allFiles, get().log.length, LOG_PAGE);
+        set({ log: [...get().log, ...more], logComplete: more.length < LOG_PAGE });
+      } catch (err) {
+        set({ error: toAppError(err) });
+      }
     },
 
     cancelCommit: () => set({ pendingFindings: null }),
@@ -164,11 +270,26 @@ export const useGit = create<GitState>((set, get) => {
         await ipc.git.pull(ws);
         set({ notice: "Up to date with the remote." });
       }, true),
-    push: () =>
+    push: (remote = null) =>
       op("push", async (ws) => {
-        await ipc.git.push(ws);
+        await ipc.git.push(ws, remote);
         set({ notice: "Pushed." });
       }),
+    setUpstream: (upstream) =>
+      op("remote", async (ws) => {
+        await ipc.git.setUpstream(ws, upstream);
+        set({ notice: `This branch now tracks ${upstream}.` });
+      }),
+    setRemotesOpen: (remotesOpen) => set({ remotesOpen }),
+    setPublishOpen: (publishOpen) => set({ publishOpen }),
+    addRemote: async (name, url) => {
+      const err = await quiet((ws) => ipc.git.addRemote(ws, name, url));
+      // Fetch right away: it shows the remote's branches and checks the URL and credentials.
+      if (!err) void get().fetch();
+      return err;
+    },
+    updateRemote: (name, newName, url) => quiet((ws) => ipc.git.updateRemote(ws, name, newName, url)),
+    removeRemote: (name) => quiet((ws) => ipc.git.removeRemote(ws, name)),
     mergeUpstream: () =>
       op("merge", async (ws) => {
         const conflicts = await ipc.git.mergeUpstream(ws);
@@ -179,11 +300,100 @@ export const useGit = create<GitState>((set, get) => {
       const ok = await confirmDialog("Abort the merge and return to the state before it?", "Abort merge", "Abort merge");
       if (ok) await op("abort", (ws) => ipc.git.abortMerge(ws), true);
     },
-    switchBranch: (name, create) => op("switch", (ws) => ipc.git.switchBranch(ws, name, create), true),
+    switchBranch: (name, create, track = null) =>
+      op("switch", (ws) => ipc.git.switchBranch(ws, name, create, track), true),
+    setBranchesOpen: (branchesOpen) => set({ branchesOpen }),
+    deleteBranch: async (name) => {
+      const err = await quiet((ws) => ipc.git.deleteBranch(ws, name, false), "branch");
+      if (err?.kind !== "gitNotMerged") return err;
+      const ok = await confirmDialog(`${err.message}\n\nDelete it anyway?`, "Delete branch", "Delete anyway");
+      return ok ? quiet((ws) => ipc.git.deleteBranch(ws, name, true), "branch") : null;
+    },
+    renameBranch: (oldName, newName) => quiet((ws) => ipc.git.renameBranch(ws, oldName, newName), "branch"),
+    deleteRemoteBranch: async (remoteBranch) => {
+      const slash = remoteBranch.indexOf("/");
+      const [remote, name] = [remoteBranch.slice(0, slash), remoteBranch.slice(slash + 1)];
+      const ok = await confirmDialog(
+        `Delete the branch "${name}" on the remote "${remote}"? This affects everyone who uses that remote.`,
+        "Delete remote branch",
+        "Delete",
+      );
+      if (!ok) return null;
+      const err = await quiet((ws) => ipc.git.deleteRemoteBranch(ws, remote, name), "push");
+      if (!err) set({ notice: `Deleted ${name} on ${remote}.` });
+      return err;
+    },
+    mergeBranch: async (name) => {
+      const into = currentBranch();
+      let conflicts = false;
+      const err = await quiet(
+        async (ws) => {
+          conflicts = await ipc.git.mergeBranch(ws, name);
+        },
+        "merge",
+        true,
+      );
+      // With conflicts, the merge banner explains what to do next.
+      if (!err && !conflicts) set({ notice: `Merged ${name} into ${into}.` });
+      return err;
+    },
+    stash: () =>
+      op(
+        "stash",
+        async (ws) => {
+          const stashed = await ipc.git.stashPush(ws, "");
+          set({ notice: stashed ? "Stashed your changes. Restore them from Stashes when you're ready." : "There's nothing to stash." });
+        },
+        true,
+      ),
+    applyStash: (index, pop) =>
+      op(
+        "stash",
+        async (ws) => {
+          const conflicts = await ipc.git.stashApply(ws, index, pop);
+          set({
+            notice: conflicts
+              ? "The stash conflicts with your current files. Resolve the conflicts below; the stash is kept until you drop it."
+              : pop
+                ? "Restored the stash and removed it from the list."
+                : "Applied the stash. It's still in the list.",
+          });
+        },
+        true,
+      ),
+    resolveConflict: (path, side) => op("stage", (ws) => ipc.git.resolveConflict(ws, path, side), true),
+    markResolved: (path) => op("stage", (ws) => ipc.git.markResolved(ws, path)),
+    openFile: async (path) => {
+      const ws = workspacePath();
+      if (!ws) return;
+      try {
+        await ipc.git.openFile(ws, path);
+      } catch (err) {
+        set({ error: toAppError(err) });
+      }
+    },
+    dropStash: async (index) => {
+      const ok = await confirmDialog("Delete this stash? Its changes are lost.", "Drop stash", "Drop");
+      if (ok) await op("stash", (ws) => ipc.git.stashDrop(ws, index));
+    },
     init: () => op("init", (ws) => ipc.git.init(ws)),
 
     cancel: () => void ipc.git.cancel(),
     dismiss: () => set({ error: null, notice: null }),
-    reset: () => set({ overview: null, selected: null, diff: null, log: [], error: null, notice: null, pendingFindings: null }),
+    reset: () =>
+      set({
+        overview: null,
+        selected: null,
+        selectedCommit: null,
+        diff: null,
+        log: [],
+        logComplete: true,
+        branchesOpen: false,
+        error: null,
+        notice: null,
+        pendingFindings: null,
+        remotesOpen: false,
+        publishOpen: false,
+      }),
   };
 });

@@ -909,6 +909,8 @@ export const selectRecent = (s: AppState) => s.settings?.recentWorkspaces ?? NO_
 export const selectWarnings = (s: AppState) => s.workspace?.warnings ?? NO_WARNINGS;
 export const selectEnvironments = (s: AppState) => s.workspace?.environments ?? NO_ENVIRONMENTS;
 export const selectGitHosts = (s: AppState) => s.settings?.gitHosts ?? NO_GIT_HOSTS;
+const NO_SSH_KEYS: string[] = [];
+export const selectSshKeys = (s: AppState) => s.settings?.sshKeys ?? NO_SSH_KEYS;
 /** Whether the open workspace's scripts may run. */
 export const selectTrusted = (s: AppState) =>
   !!s.workspace && (s.settings?.trustedWorkspaces ?? []).some((p) => samePath(p, s.workspace!.path));

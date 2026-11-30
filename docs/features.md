@@ -111,19 +111,43 @@ workspace, see the [workspace format](workspace-format.md).
   terminal: same config, credential helper, SSH agent and hooks.
 - Source control tab (top-bar branch button or the palette): changes in this
   workspace (or the whole repository), stage, unstage, discard (new files go
-  to the trash), diffs, commit, history, ahead/behind, fetch, pull, push,
-  switch and create branches. Initialize a repository, or clone one from the
-  welcome screen.
-- Safe by default: pull only fast-forwards; merging diverged branches is an
-  explicit button, and a conflicted merge can be aborted. Git's own refusal
-  to overwrite local changes is shown as-is. Network operations time out and
-  can be cancelled, and Git never waits on a hidden prompt.
+  to the trash), diffs, commit or amend the last commit (until it's pushed),
+  ahead/behind, fetch, pull and push. Initialize a repository, or clone one
+  from the welcome screen.
+- Remotes: add, rename, change the URL of and remove remotes (the cloud
+  button, "Add remote…" when there is none, or the palette). A new branch is
+  published on its first push; with several remotes you choose where. A
+  branch can start tracking a remote branch of the same name. Fetch updates
+  every remote. URLs with a password or token in them are refused.
+- Branches: create, switch, rename and delete branches, check out a remote
+  branch as a local tracking branch, delete a branch on the remote, and merge
+  another branch into the current one (Manage branches…). Deleting a branch
+  with unmerged commits asks first.
+- History: click a commit to see its details and changes; load older commits
+  on demand.
+- Stash: set all changes aside (including new files) to switch branches or
+  pull, then restore, apply or drop them. When local changes block a switch
+  or merge, the error offers to stash them.
+- Conflicts: for each conflicted file, keep your version or theirs, open it
+  in your editor, or mark it resolved. Marking resolved is refused while the
+  file still has conflict markers or, for JSON files, doesn't parse, so a
+  broken request file is never committed.
+- Safe by default: pull only fast-forwards; merging diverged branches or
+  another branch is an explicit action that needs a clean working tree, and a
+  conflicted merge can be aborted. Git's own refusal to overwrite local
+  changes is shown as-is. Network operations time out and can be cancelled,
+  and Git never waits on a hidden prompt.
 - Before each commit, staged changes are scanned for likely secrets (private
   keys, cloud and GitHub tokens, JWTs, credentials typed into auth fields,
   secret values in environment files, `*.local.json` files). Findings need
   an explicit "Commit anyway".
 - Optional access tokens per HTTPS host (Settings), stored in the OS
   credential store and passed to Git through `GIT_ASKPASS`, never in URLs.
+- Optional SSH key passphrases (Settings) for keys that aren't in ssh-agent,
+  stored in the OS credential store and given to SSH through `SSH_ASKPASS`
+  (needs OpenSSH 8.4 or newer; Git for Windows includes it). Only passphrase
+  prompts are answered: an unknown host key must be accepted once in a
+  terminal.
 - New workspaces get a `.gitattributes` rule keeping JSON files LF, so diffs
   stay clean across Windows, macOS and Linux.
 
@@ -219,8 +243,8 @@ workspace, see the [workspace format](workspace-format.md).
 
 ## Not supported yet
 
-Resolving merge conflicts inside the app (use your editor for now), managing remotes, SSH key
-passphrase prompts (use ssh-agent), OAuth device-code and password grants,
+Rebase, tags, force push, a line-by-line merge editor (use "Open" and your
+editor), OAuth device-code and password grants,
 collection- and folder-level scripts, request history and a persistent
 cookie jar, HTML preview, client certificates and manual proxy settings.
 

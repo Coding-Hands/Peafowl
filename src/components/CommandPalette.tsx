@@ -1,6 +1,7 @@
 import { Command } from "cmdk";
 import { useMemo, type ReactNode } from "react";
 import {
+  Cloud,
   Code2,
   FileDown,
   FileUp,
@@ -25,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { selectEnvironments, selectRecent, selectTrusted, selectedEnvironment, useApp } from "../store/app";
+import { useGit } from "../store/git";
 import type { TreeNode } from "../lib/types";
 import { methodClass, methodLabel, shortcutLabel } from "../lib/utils";
 
@@ -214,9 +216,21 @@ export function CommandPalette() {
             </>
           )}
           {workspace && (
-            <Item icon={<GitBranch className="size-4" />} onSelect={run(actions.openGit)}>
-              Source control (Git)
-            </Item>
+            <>
+              <Item icon={<GitBranch className="size-4" />} onSelect={run(actions.openGit)}>
+                Source control (Git)
+              </Item>
+              <Item
+                icon={<Cloud className="size-4" />}
+                value="git manage remotes add remote origin url"
+                onSelect={run(() => {
+                  actions.openGit();
+                  useGit.getState().setRemotesOpen(true);
+                })}
+              >
+                Git: Manage remotes…
+              </Item>
+            </>
           )}
           <Item icon={<GitBranch className="size-4" />} onSelect={run(() => actions.setCloneOpen(true))}>
             Clone repository…

@@ -31,17 +31,25 @@ pub const MIN_VERSION: (u32, u32) = (2, 25);
 /// Environment variable that puts this executable in askpass mode.
 pub const ASKPASS_KEY_ENV: &str = "PEAFOWL_ASKPASS_KEY";
 pub const ASKPASS_USER_ENV: &str = "PEAFOWL_ASKPASS_USER";
+/// `ASKPASS_KEY_ENV` value for answering SSH key passphrase prompts.
+pub const ASKPASS_SSH_MODE: &str = "ssh";
 
 fn git_err(message: impl Into<String>) -> AppError {
     AppError::Git(message.into())
 }
 
-/// Credentials the app hands to Git through `GIT_ASKPASS` for one operation.
+/// Credentials the app hands to Git for one operation, through an askpass
+/// helper (this executable) that reads them from the OS credential store.
 #[derive(Debug, Clone)]
-pub struct Askpass {
-    /// Credential-store key holding the token.
-    pub key: String,
-    pub username: String,
+pub enum Askpass {
+    /// An HTTPS access token, through `GIT_ASKPASS`.
+    Token {
+        /// Credential-store key holding the token.
+        key: String,
+        username: String,
+    },
+    /// SSH key passphrases, through `SSH_ASKPASS`.
+    Ssh,
 }
 
 #[derive(Default)]
@@ -108,25 +116,46 @@ impl Git {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .env("GIT_TERMINAL_PROMPT", "0")
-            // Paths from the UI are file names, never pathspec magic like ":(glob)".
-            .env("GIT_LITERAL_PATHSPECS", "1")
             .env("LC_ALL", "C")
             .env("LANGUAGE", "C");
+        // Paths from the UI are file names, never pathspec magic like ":(glob)".
+        // `stash` takes no paths from us, and with literal pathspecs
+        // `stash push -u` saves untracked files but leaves them in place.
+        if args.first() != Some(&"stash") {
+            cmd.env("GIT_LITERAL_PATHSPECS", "1");
+        }
         #[cfg(windows)]
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no console flashes
         if let Some(cfg) = &self.isolated_config {
             cmd.env("GIT_CONFIG_GLOBAL", cfg)
                 .env("GIT_CONFIG_NOSYSTEM", "1");
         }
-        if let Some(ask) = &opts.askpass {
-            // Replace credential helpers for this call so the app's token is
-            // used; Git asks our askpass helper, which reads the token from
-            // the OS credential store. The token is never in the environment.
-            let exe = std::env::current_exe().map_err(|e| git_err(e.to_string()))?;
-            cmd.args(["-c", "credential.helper="])
-                .env("GIT_ASKPASS", exe)
-                .env(ASKPASS_KEY_ENV, &ask.key)
-                .env(ASKPASS_USER_ENV, &ask.username);
+        match &opts.askpass {
+            Some(Askpass::Token { key, username }) => {
+                // Replace credential helpers for this call so the app's token is
+                // used; Git asks our askpass helper, which reads the token from
+                // the OS credential store. The token is never in the environment.
+                let exe = std::env::current_exe().map_err(|e| git_err(e.to_string()))?;
+                cmd.args(["-c", "credential.helper="])
+                    .env("GIT_ASKPASS", exe)
+                    .env(ASKPASS_KEY_ENV, key)
+                    .env(ASKPASS_USER_ENV, username);
+            }
+            Some(Askpass::Ssh) => {
+                // OpenSSH 8.4+ asks SSH_ASKPASS even without a terminal or
+                // display when forced. Our helper answers passphrase prompts
+                // for keys saved in Settings and refuses everything else
+                // (such as accepting an unknown host key).
+                let exe = std::env::current_exe().map_err(|e| git_err(e.to_string()))?;
+                cmd.env("SSH_ASKPASS", exe)
+                    .env("SSH_ASKPASS_REQUIRE", "force")
+                    .env(ASKPASS_KEY_ENV, ASKPASS_SSH_MODE);
+                #[cfg(unix)]
+                if std::env::var_os("DISPLAY").is_none() {
+                    cmd.env("DISPLAY", ":0");
+                }
+            }
+            None => {}
         }
         cmd.args(args);
 
@@ -376,7 +405,14 @@ impl Git {
             .text())
     }
 
+    #[cfg(test)]
     pub async fn commit(&self, root: &Path, message: &str) -> AppResult<String> {
+        self.commit_opts(root, message, false).await
+    }
+
+    /// Commits the staged changes, or with `amend` replaces the last commit
+    /// (its changes plus anything staged, with the new message).
+    pub async fn commit_opts(&self, root: &Path, message: &str, amend: bool) -> AppResult<String> {
         if message.trim().is_empty() {
             return Err(AppError::InvalidInput("Enter a commit message.".into()));
         }
@@ -384,8 +420,12 @@ impl Git {
         if id.name.is_empty() || id.email.is_empty() {
             return Err(AppError::GitIdentityMissing);
         }
-        self.local(root, &["commit", "-m", message.trim_end()])
-            .await?;
+        let mut args = vec!["commit"];
+        if amend {
+            args.push("--amend");
+        }
+        args.extend(["-m", message.trim_end()]);
+        self.local(root, &args).await?;
         Ok(self
             .local(root, &["rev-parse", "--short", "HEAD"])
             .await?
@@ -399,9 +439,16 @@ impl Git {
         root: &Path,
         pathspec: Option<&str>,
         limit: usize,
+        skip: usize,
     ) -> AppResult<Vec<Commit>> {
         let n = format!("-{limit}");
-        let mut args = vec!["log", &n, "--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1e"];
+        let skip = format!("--skip={skip}");
+        let mut args = vec![
+            "log",
+            &n,
+            &skip,
+            "--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1e",
+        ];
         if let Some(p) = pathspec {
             args.extend(["--", p]);
         }
@@ -434,6 +481,54 @@ impl Git {
             .collect())
     }
 
+    /// The full message of the last commit ("" before the first commit).
+    pub async fn last_commit_message(&self, root: &Path) -> AppResult<String> {
+        let out = self
+            .run(
+                root,
+                &["log", "-1", "--format=%B"],
+                RunOpts {
+                    ok_codes: &[128],
+                    ..Default::default()
+                },
+            )
+            .await?;
+        Ok(if out.code == 0 {
+            out.text().trim_end().to_string()
+        } else {
+            String::new()
+        })
+    }
+
+    /// One commit's details, file summary and patch.
+    pub async fn show(&self, root: &Path, hash: &str) -> AppResult<String> {
+        if !(4..=40).contains(&hash.len()) || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(AppError::InvalidInput(format!("Invalid commit: {hash}")));
+        }
+        let text = self
+            .local(
+                root,
+                &[
+                    "show",
+                    "--no-ext-diff",
+                    "--no-color",
+                    "--stat",
+                    "--patch",
+                    "--format=fuller",
+                    hash,
+                ],
+            )
+            .await?
+            .text();
+        if text.len() > MAX_DIFF_BYTES {
+            return Ok(format!(
+                "This commit's diff is larger than {} MB and isn't shown.",
+                MAX_DIFF_BYTES / 1024 / 1024
+            ));
+        }
+        Ok(text)
+    }
+
     pub async fn branches(&self, root: &Path) -> AppResult<Branches> {
         let out = self
             .local(
@@ -441,7 +536,7 @@ impl Git {
                 &[
                     "branch",
                     "-a",
-                    "--format=%(HEAD)%1f%(refname)%1f%(refname:short)%1f%(upstream:short)",
+                    "--format=%(HEAD)%1f%(refname)%1f%(refname:short)%1f%(upstream:short)%1f%(upstream:track)",
                 ],
             )
             .await?;
@@ -455,9 +550,13 @@ impl Git {
                 if f[0] == "*" {
                     b.current = Some(f[2].to_string());
                 }
+                let (ahead, behind, gone) = parse_track(f.get(4).copied().unwrap_or(""));
                 b.local.push(Branch {
                     name: f[2].into(),
                     upstream: (!f[3].is_empty()).then(|| f[3].into()),
+                    ahead,
+                    behind,
+                    gone,
                 });
             } else if f[1].starts_with("refs/remotes/") && !f[1].ends_with("/HEAD") {
                 b.remote.push(f[2].into());
@@ -475,6 +574,57 @@ impl Git {
     pub async fn create_branch(&self, root: &Path, name: &str) -> AppResult<()> {
         validate_branch_name(name)?;
         self.local(root, &["switch", "-c", name]).await.map(|_| ())
+    }
+
+    /// Creates local branch `name` tracking `remote_branch` (e.g. "origin/x") and switches to it.
+    pub async fn switch_tracking(
+        &self,
+        root: &Path,
+        name: &str,
+        remote_branch: &str,
+    ) -> AppResult<()> {
+        validate_branch_name(name)?;
+        validate_branch_name(remote_branch)?;
+        self.local(root, &["switch", "-c", name, "--track", remote_branch])
+            .await
+            .map(|_| ())
+    }
+
+    /// Deletes a local branch. Without `force`, Git refuses when the branch
+    /// has commits that aren't merged (`GitNotMerged`).
+    pub async fn delete_branch(&self, root: &Path, name: &str, force: bool) -> AppResult<()> {
+        validate_branch_name(name)?;
+        let flag = if force { "-D" } else { "-d" };
+        self.local(root, &["branch", flag, "--", name])
+            .await
+            .map(|_| ())
+    }
+
+    pub async fn rename_branch(&self, root: &Path, old: &str, new: &str) -> AppResult<()> {
+        validate_branch_name(old)?;
+        validate_branch_name(new)?;
+        self.local(root, &["branch", "-m", "--", old, new])
+            .await
+            .map(|_| ())
+    }
+
+    /// Deletes branch `name` on the server.
+    pub async fn delete_remote_branch(
+        &self,
+        root: &Path,
+        remote: &str,
+        name: &str,
+        askpass: Option<Askpass>,
+    ) -> AppResult<()> {
+        validate_remote_name(remote)?;
+        validate_branch_name(name)?;
+        self.run(
+            root,
+            &["push", remote, "--delete", name],
+            Self::net(askpass),
+        )
+        .await
+        .map(|_| ())
     }
 
     pub async fn remote_url(&self, root: &Path, remote: &str) -> AppResult<Option<String>> {
@@ -499,6 +649,54 @@ impl Git {
             .lines()
             .map(str::to_string)
             .collect())
+    }
+
+    /// Every remote with its fetch and push URLs.
+    pub async fn remotes_detailed(&self, root: &Path) -> AppResult<Vec<Remote>> {
+        Ok(parse_remotes(
+            &self.local(root, &["remote", "-v"]).await?.text(),
+        ))
+    }
+
+    pub async fn add_remote(&self, root: &Path, name: &str, url: &str) -> AppResult<()> {
+        validate_remote_name(name)?;
+        let url = validate_remote_url(url)?;
+        self.local(root, &["remote", "add", "--", name, url])
+            .await
+            .map(|_| ())
+    }
+
+    pub async fn set_remote_url(&self, root: &Path, name: &str, url: &str) -> AppResult<()> {
+        validate_remote_name(name)?;
+        let url = validate_remote_url(url)?;
+        self.local(root, &["remote", "set-url", "--", name, url])
+            .await
+            .map(|_| ())
+    }
+
+    /// Renames a remote; Git also renames its remote-tracking branches and
+    /// updates the upstream of branches that track it.
+    pub async fn rename_remote(&self, root: &Path, old: &str, new: &str) -> AppResult<()> {
+        validate_remote_name(old)?;
+        validate_remote_name(new)?;
+        self.local(root, &["remote", "rename", "--", old, new])
+            .await
+            .map(|_| ())
+    }
+
+    /// Removes a remote and its remote-tracking branches. Nothing changes on the server.
+    pub async fn remove_remote(&self, root: &Path, name: &str) -> AppResult<()> {
+        validate_remote_name(name)?;
+        self.local(root, &["remote", "remove", "--", name])
+            .await
+            .map(|_| ())
+    }
+
+    /// Makes the current branch track `upstream` (for example "origin/main").
+    pub async fn set_upstream(&self, root: &Path, upstream: &str) -> AppResult<()> {
+        validate_branch_name(upstream)?;
+        let arg = format!("--set-upstream-to={upstream}");
+        self.local(root, &["branch", &arg]).await.map(|_| ())
     }
 
     /// The remote to talk to: the upstream's remote, else "origin", else the only one.
@@ -534,10 +732,19 @@ impl Git {
         }
     }
 
-    pub async fn fetch(&self, root: &Path, askpass: Option<Askpass>) -> AppResult<()> {
-        self.run(root, &["fetch", "--prune"], Self::net(askpass))
-            .await
-            .map(|_| ())
+    /// Fetches one remote, or Git's default (the upstream's remote, else origin).
+    pub async fn fetch(
+        &self,
+        root: &Path,
+        askpass: Option<Askpass>,
+        remote: Option<&str>,
+    ) -> AppResult<()> {
+        let mut args = vec!["fetch", "--prune"];
+        if let Some(r) = remote {
+            validate_remote_name(r)?;
+            args.push(r);
+        }
+        self.run(root, &args, Self::net(askpass)).await.map(|_| ())
     }
 
     /// Fast-forward-only pull. Diverged branches return `GitDiverged`.
@@ -554,24 +761,166 @@ impl Git {
     /// Merges the upstream into the current branch. Returns true if the merge
     /// stopped with conflicts (the repository is then mid-merge).
     pub async fn merge_upstream(&self, root: &Path) -> AppResult<bool> {
+        self.merge(root, "@{u}").await
+    }
+
+    /// Merges `rev` (a branch or "@{u}") into the current branch. Returns true
+    /// if the merge stopped with conflicts (the repository is then mid-merge).
+    pub async fn merge(&self, root: &Path, rev: &str) -> AppResult<bool> {
+        if rev != "@{u}" {
+            validate_branch_name(rev)?;
+        }
+        let args = ["merge", "--no-edit", "--no-ff", rev];
         let out = self
             .run(
                 root,
-                &["merge", "--no-edit", "--no-ff", "@{u}"],
+                &args,
                 RunOpts {
                     ok_codes: &[1],
                     ..Default::default()
                 },
             )
             .await?;
-        Ok(out.code == 1)
+        if out.code == 1 {
+            // Exit 1 is a conflict, or a refusal (e.g. local changes in the way).
+            if self.status(root, None).await?.merging {
+                return Ok(true);
+            }
+            return Err(classify(&args, &out));
+        }
+        Ok(false)
+    }
+
+    /// Stashes all changes, including untracked files. Returns false if
+    /// there was nothing to stash.
+    pub async fn stash_push(&self, root: &Path, message: &str) -> AppResult<bool> {
+        let before = self.stash_list(root).await?.len();
+        let mut args = vec!["stash", "push", "--include-untracked"];
+        if !message.trim().is_empty() {
+            args.extend(["-m", message.trim()]);
+        }
+        self.local(root, &args).await?;
+        Ok(self.stash_list(root).await?.len() > before)
+    }
+
+    pub async fn stash_list(&self, root: &Path) -> AppResult<Vec<Stash>> {
+        let out = self
+            .local(root, &["stash", "list", "--format=%gd%x1f%s%x1f%cI"])
+            .await?;
+        Ok(out
+            .text()
+            .lines()
+            .filter_map(|line| {
+                let f: Vec<&str> = line.split('\x1f').collect();
+                let index = f
+                    .first()?
+                    .strip_prefix("stash@{")?
+                    .strip_suffix('}')?
+                    .parse()
+                    .ok()?;
+                Some(Stash {
+                    index,
+                    message: f.get(1).copied().unwrap_or("").to_string(),
+                    date: f.get(2).copied().unwrap_or("").to_string(),
+                })
+            })
+            .collect())
+    }
+
+    /// Applies a stash (and with `pop` drops it if it applied cleanly).
+    /// Returns true if it stopped with conflicts; the stash is then kept.
+    pub async fn stash_apply(&self, root: &Path, index: u32, pop: bool) -> AppResult<bool> {
+        let reference = format!("stash@{{{index}}}");
+        let args = ["stash", if pop { "pop" } else { "apply" }, &reference];
+        let out = self
+            .run(
+                root,
+                &args,
+                RunOpts {
+                    ok_codes: &[1],
+                    ..Default::default()
+                },
+            )
+            .await?;
+        if out.code == 1 {
+            if self
+                .status(root, None)
+                .await?
+                .files
+                .iter()
+                .any(|f| f.conflicted)
+            {
+                return Ok(true);
+            }
+            return Err(classify(&args, &out));
+        }
+        Ok(false)
+    }
+
+    pub async fn stash_drop(&self, root: &Path, index: u32) -> AppResult<()> {
+        let reference = format!("stash@{{{index}}}");
+        self.local(root, &["stash", "drop", &reference])
+            .await
+            .map(|_| ())
+    }
+
+    /// Resolves a conflicted file by taking one side whole: `ours` is the
+    /// current branch, theirs is what's being merged (or the stash). If the
+    /// chosen side deleted the file, the file is removed.
+    pub async fn resolve_conflict(&self, root: &Path, path: &str, ours: bool) -> AppResult<()> {
+        let status = self.status(root, Some(path)).await?;
+        let file = status
+            .files
+            .iter()
+            .find(|f| f.path == path && f.conflicted)
+            .ok_or_else(|| AppError::InvalidInput(format!("{path} isn't in conflict.")))?;
+        if conflict_side_missing(file.index, file.worktree, ours) {
+            return self
+                .local(root, &["rm", "-q", "--", path])
+                .await
+                .map(|_| ());
+        }
+        let side = if ours { "--ours" } else { "--theirs" };
+        self.local(root, &["checkout", side, "--", path]).await?;
+        self.local(root, &["add", "--", path]).await.map(|_| ())
+    }
+
+    /// Marks a conflicted file as resolved (stages it), but only once it has
+    /// no conflict markers left and, for JSON files, parses: a request file
+    /// with markers in it would not load in the app.
+    pub async fn mark_resolved(&self, root: &Path, path: &str) -> AppResult<()> {
+        let full = safe_join(root, path)?;
+        if full.is_file()
+            && let Ok(text) = std::fs::read_to_string(&full)
+        {
+            if has_conflict_markers(&text) {
+                return Err(AppError::InvalidInput(format!(
+                    "{path} still has conflict markers (<<<<<<<, =======, >>>>>>>). Keep one side, or edit the file to remove them, then try again."
+                )));
+            }
+            if path.ends_with(".json")
+                && let Err(e) = serde_json::from_str::<serde_json::Value>(&text)
+            {
+                return Err(AppError::InvalidInput(format!(
+                    "{path} isn't valid JSON yet ({e}). Fix it in your editor, then try again."
+                )));
+            }
+        }
+        self.stage(root, &[path.to_string()]).await
     }
 
     pub async fn abort_merge(&self, root: &Path) -> AppResult<()> {
         self.local(root, &["merge", "--abort"]).await.map(|_| ())
     }
 
-    pub async fn push(&self, root: &Path, askpass: Option<Askpass>) -> AppResult<()> {
+    /// Pushes to the upstream. A branch without one is published to `remote`
+    /// (or the default remote) and starts tracking it.
+    pub async fn push(
+        &self,
+        root: &Path,
+        askpass: Option<Askpass>,
+        remote: Option<&str>,
+    ) -> AppResult<()> {
         let has_upstream = self
             .run(
                 root,
@@ -590,10 +939,15 @@ impl Git {
                 .await
                 .map(|_| ());
         }
-        let remote = self
-            .default_remote(root)
-            .await?
-            .ok_or_else(|| git_err("This repository has no remote to push to."))?;
+        let remote = match remote {
+            Some(r) => {
+                validate_remote_name(r)?;
+                r.to_string()
+            }
+            None => self.default_remote(root).await?.ok_or_else(|| {
+                git_err("This repository has no remote to push to. Add one first.")
+            })?,
+        };
         self.run(root, &["push", "-u", &remote, "HEAD"], Self::net(askpass))
             .await
             .map(|_| ())
@@ -642,6 +996,95 @@ fn validate_branch_name(name: &str) -> AppResult<()> {
     Ok(())
 }
 
+pub fn validate_remote_name(name: &str) -> AppResult<()> {
+    let bad = name.is_empty()
+        || name.starts_with('-')
+        || name.starts_with('.')
+        || name.contains('/')
+        || name.contains("..")
+        || name.contains("@{")
+        || name.ends_with(".lock")
+        || name
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || "~^:?*[\\".contains(c));
+    if bad {
+        return Err(AppError::InvalidInput(format!(
+            "\"{name}\" is not a valid remote name. Use letters, digits, '-' or '_', for example \"origin\"."
+        )));
+    }
+    Ok(())
+}
+
+/// Checks a remote URL and returns it trimmed. Credentials embedded in an
+/// http(s) URL are refused: they would end up in `.git/config` and logs.
+pub fn validate_remote_url(url: &str) -> AppResult<&str> {
+    let url = url.trim();
+    if url.is_empty() {
+        return Err(AppError::InvalidInput("Enter the remote's URL.".into()));
+    }
+    if url.starts_with('-') || url.chars().any(char::is_control) {
+        return Err(AppError::InvalidInput("Invalid remote URL.".into()));
+    }
+    if let Ok(parsed) = reqwest::Url::parse(url)
+        && matches!(parsed.scheme(), "http" | "https")
+        && parsed.password().is_some()
+    {
+        return Err(AppError::InvalidInput(
+            "Don't put a password or token in the remote URL: it would be saved in plain text in the repository's config. Remove it, and add the token in Settings → Git access tokens instead.".into(),
+        ));
+    }
+    Ok(url)
+}
+
+/// Parses `git remote -v` ("name\turl (fetch)" / "name\turl (push)").
+pub fn parse_remotes(text: &str) -> Vec<Remote> {
+    let mut list: Vec<Remote> = Vec::new();
+    for line in text.lines() {
+        let Some((name, rest)) = line.split_once('\t') else {
+            continue;
+        };
+        let (url, kind) = rest.rsplit_once(' ').unwrap_or((rest, "(fetch)"));
+        let idx = match list.iter().position(|r| r.name == name) {
+            Some(i) => i,
+            None => {
+                list.push(Remote {
+                    name: name.to_string(),
+                    ..Default::default()
+                });
+                list.len() - 1
+            }
+        };
+        if kind == "(push)" {
+            list[idx].push_url = url.to_string();
+        } else {
+            list[idx].fetch_url = url.to_string();
+        }
+    }
+    list
+}
+
+/// Whether the chosen side of a conflict (porcelain v2 "XY": X is ours,
+/// Y is theirs) doesn't have the file: DU/UD deleted, AU/UA added on one side only.
+fn conflict_side_missing(x: char, y: char, ours: bool) -> bool {
+    if ours {
+        x == 'D' || (x == 'U' && y == 'A')
+    } else {
+        y == 'D' || (x == 'A' && y == 'U')
+    }
+}
+
+/// Lines Git writes around conflicting hunks.
+pub fn has_conflict_markers(text: &str) -> bool {
+    text.lines().any(|l| {
+        let l = l.trim_end_matches('\r');
+        l.starts_with("<<<<<<< ")
+            || l.starts_with(">>>>>>> ")
+            || l == "<<<<<<<"
+            || l == ">>>>>>>"
+            || l == "======="
+    })
+}
+
 /// Joins a repo-relative path from Git output, refusing escapes.
 fn safe_join(root: &Path, rel: &str) -> AppResult<PathBuf> {
     let p = Path::new(rel);
@@ -671,14 +1114,24 @@ fn classify(args: &[&str], out: &Output) -> AppError {
     if lower.contains("please tell me who you are") || lower.contains("author identity unknown") {
         return AppError::GitIdentityMissing;
     }
+    if lower.contains("not fully merged") {
+        return AppError::GitNotMerged(args.last().copied().unwrap_or("").to_string());
+    }
+    if lower.contains("would be overwritten by") {
+        return AppError::GitLocalChanges(format!(
+            "Your local changes would be overwritten. Commit or stash them first.\n\n{msg}"
+        ));
+    }
     let hint = if lower.contains("terminal prompts disabled")
         || lower.contains("could not read username")
     {
         "\nGit needs credentials for this remote. Set up a credential helper (e.g. Git Credential Manager) or add an access token in the app's Git settings."
-    } else if lower.contains("permission denied (publickey)")
-        || lower.contains("host key verification failed")
-    {
-        "\nSSH authentication failed. Make sure your key is loaded in ssh-agent and the host is in known_hosts (connect once from a terminal)."
+    } else if lower.contains("host key verification failed") {
+        "\nThis SSH host isn't in your known_hosts yet. Connect once from a terminal (for example `ssh -T git@github.com`) to check and save its key."
+    } else if lower.contains("permission denied (publickey)") {
+        "\nSSH authentication failed. Load your key in ssh-agent, or if it has a passphrase, save it in Settings → SSH key passphrases."
+    } else if lower.contains("incorrect passphrase") || lower.contains("bad passphrase") {
+        "\nThe SSH key passphrase was rejected. Update it in Settings → SSH key passphrases."
     } else if lower.contains("non-fast-forward") || lower.contains("fetch first") {
         "\nThe remote has commits you don't have. Pull first."
     } else {
@@ -831,6 +1284,35 @@ pub struct Commit {
 pub struct Branch {
     pub name: String,
     pub upstream: Option<String>,
+    /// Commits not yet on the upstream / on the upstream but not here.
+    pub ahead: u32,
+    pub behind: u32,
+    /// The upstream branch was deleted on the remote.
+    pub gone: bool,
+}
+
+/// Parses `%(upstream:track)`: "[ahead 1, behind 2]", "[gone]" or "".
+fn parse_track(track: &str) -> (u32, u32, bool) {
+    let inner = track.trim().trim_start_matches('[').trim_end_matches(']');
+    let (mut ahead, mut behind) = (0, 0);
+    for part in inner.split(',').map(str::trim) {
+        if let Some(n) = part.strip_prefix("ahead ") {
+            ahead = n.parse().unwrap_or(0);
+        } else if let Some(n) = part.strip_prefix("behind ") {
+            behind = n.parse().unwrap_or(0);
+        }
+    }
+    (ahead, behind, inner == "gone")
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Stash {
+    /// N in stash@{N}.
+    pub index: u32,
+    pub message: String,
+    /// ISO 8601.
+    pub date: String,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -839,6 +1321,14 @@ pub struct Branches {
     pub current: Option<String>,
     pub local: Vec<Branch>,
     pub remote: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Remote {
+    pub name: String,
+    pub fetch_url: String,
+    pub push_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -871,6 +1361,55 @@ pub fn https_host(url: &str) -> Option<String> {
     let parsed = reqwest::Url::parse(url).ok()?;
     matches!(parsed.scheme(), "https" | "http")
         .then(|| parsed.host_str().map(|h| h.to_ascii_lowercase()))?
+}
+
+/// `ssh://…`, `git+ssh://…` or scp-like `user@host:path`. Windows drive
+/// paths ("C:\\repo") are not SSH.
+pub fn is_ssh_url(url: &str) -> bool {
+    let url = url.trim();
+    if url.starts_with("ssh://") || url.starts_with("git+ssh://") {
+        return true;
+    }
+    !url.contains("://")
+        && url
+            .find(':')
+            .is_some_and(|i| i > 1 && !url[..i].contains(['/', '\\']))
+}
+
+/// The key file in an OpenSSH passphrase prompt:
+/// "Enter passphrase for key '/home/me/.ssh/id_ed25519': ".
+pub fn ssh_prompt_key_path(prompt: &str) -> Option<&str> {
+    let rest = prompt.split_once("passphrase for key '")?.1;
+    let end = rest.rfind('\'')?;
+    Some(&rest[..end])
+}
+
+/// A key path in one spelling, so a path entered in Settings matches the one
+/// OpenSSH prints: `\\` → `/`, `~` expanded, MSYS "/c/…" → "c:/…", and
+/// case-insensitive on Windows.
+pub fn normalize_key_path(path: &str) -> String {
+    let mut p = path.trim().replace('\\', "/");
+    if let Some(rest) = p.strip_prefix("~/")
+        && let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+    {
+        p = format!("{}/{rest}", home.to_string_lossy().replace('\\', "/"));
+    }
+    let b = p.as_bytes();
+    if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b'/' {
+        p = format!("{}:/{}", b[1] as char, &p[3..]);
+    }
+    while p.contains("//") {
+        p = p.replace("//", "/");
+    }
+    if cfg!(windows) {
+        p = p.to_lowercase();
+    }
+    p
+}
+
+/// Credential-store key for an SSH key's passphrase.
+pub fn ssh_secret_key(key_path: &str) -> String {
+    format!("ssh/{}", normalize_key_path(key_path))
 }
 
 #[cfg(test)]
@@ -1000,7 +1539,7 @@ u UU N... 100644 100644 100644 100644 a b c conflict.json\0\
             "{ \"a\": 1 }\n"
         );
 
-        let log = g.log(&root, Some("ws"), 10).await.unwrap();
+        let log = g.log(&root, Some("ws"), 10, 0).await.unwrap();
         assert_eq!(log.len(), 1);
         assert_eq!(log[0].subject, "Add a");
         assert!(g.discard(&root, &[], &["../escape".into()]).await.is_err());
@@ -1042,7 +1581,7 @@ u UU N... 100644 100644 100644 100644 a b c conflict.json\0\
         fs::write(alice.join("x.json"), "base\n").unwrap();
         g.stage(&alice, &["x.json".into()]).await.unwrap();
         g.commit(&alice, "base").await.unwrap();
-        g.push(&alice, None).await.unwrap();
+        g.push(&alice, None, None).await.unwrap();
         assert!(g.status(&alice, None).await.unwrap().upstream.is_some());
 
         // Bob clones; both change the same line.
@@ -1055,13 +1594,13 @@ u UU N... 100644 100644 100644 100644 a b c conflict.json\0\
         fs::write(alice.join("x.json"), "alice\n").unwrap();
         g.stage(&alice, &["x.json".into()]).await.unwrap();
         g.commit(&alice, "alice").await.unwrap();
-        g.push(&alice, None).await.unwrap();
+        g.push(&alice, None, None).await.unwrap();
         fs::write(bob.join("x.json"), "bob\n").unwrap();
         g.stage(&bob, &["x.json".into()]).await.unwrap();
         g.commit(&bob, "bob").await.unwrap();
 
         // Bob's push is rejected with a hint; pull refuses to merge implicitly.
-        match g.push(&bob, None).await {
+        match g.push(&bob, None, None).await {
             Err(AppError::Git(m)) => assert!(m.contains("Pull first"), "{m}"),
             other => panic!("{other:?}"),
         }
@@ -1091,8 +1630,8 @@ u UU N... 100644 100644 100644 100644 a b c conflict.json\0\
         fs::write(alice.join("y.json"), "y\n").unwrap();
         g.stage(&alice, &["y.json".into()]).await.unwrap();
         g.commit(&alice, "y").await.unwrap();
-        g.push(&alice, None).await.unwrap();
-        g.fetch(&carol, None).await.unwrap();
+        g.push(&alice, None, None).await.unwrap();
+        g.fetch(&carol, None, None).await.unwrap();
         assert_eq!(g.status(&carol, None).await.unwrap().behind, 1);
         g.pull(&carol, None).await.unwrap();
         assert!(carol.join("y.json").exists());
@@ -1113,13 +1652,13 @@ u UU N... 100644 100644 100644 100644 a b c conflict.json\0\
         fs::write(a.join("f"), "1\n").unwrap();
         g.stage(&a, &["f".into()]).await.unwrap();
         g.commit(&a, "1").await.unwrap();
-        g.push(&a, None).await.unwrap();
+        g.push(&a, None, None).await.unwrap();
         let b = dir.path().join("b");
         g.clone_repo(&url, &b, None).await.unwrap();
         fs::write(a.join("f"), "2\n").unwrap();
         g.stage(&a, &["f".into()]).await.unwrap();
         g.commit(&a, "2").await.unwrap();
-        g.push(&a, None).await.unwrap();
+        g.push(&a, None, None).await.unwrap();
 
         fs::write(b.join("f"), "local edit\n").unwrap();
         assert!(g.pull(&b, None).await.is_err());
@@ -1145,6 +1684,308 @@ u UU N... 100644 100644 100644 100644 a b c conflict.json\0\
             g.commit(&root, "x").await,
             Err(AppError::GitIdentityMissing)
         ));
+    }
+
+    #[test]
+    fn parses_and_validates_remotes() {
+        let r = parse_remotes(
+            "origin\thttps://example.com/a.git (fetch)\norigin\tgit@example.com:a.git (push)\nup\tD:\\My repos\\x.git (fetch)\nup\tD:\\My repos\\x.git (push)\n",
+        );
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0].fetch_url, "https://example.com/a.git");
+        assert_eq!(r[0].push_url, "git@example.com:a.git");
+        assert_eq!(r[1].fetch_url, "D:\\My repos\\x.git");
+        for bad in ["", "-x", "a/b", "a b", ".hidden", "x.lock"] {
+            assert!(validate_remote_name(bad).is_err(), "{bad}");
+        }
+        assert!(validate_remote_name("upstream_2").is_ok());
+        assert!(validate_remote_url("https://me:ghp_secret@github.com/a/b.git").is_err());
+        assert!(validate_remote_url("--upload-pack=evil").is_err());
+        assert!(validate_remote_url("https://me@github.com/a/b.git").is_ok());
+        assert_eq!(
+            validate_remote_url("  git@github.com:a/b.git ").unwrap(),
+            "git@github.com:a/b.git"
+        );
+    }
+
+    #[tokio::test]
+    async fn manage_remotes_publish_and_track() {
+        let dir = tempfile::tempdir().unwrap();
+        let g = git(dir.path());
+        let bare = |name: &str| {
+            let p = dir.path().join(name);
+            fs::create_dir(&p).unwrap();
+            p
+        };
+        let (r1, r2) = (bare("one.git"), bare("two.git"));
+        for r in [&r1, &r2] {
+            g.local(r, &["init", "--bare", "-b", "main"]).await.unwrap();
+        }
+        let url1 = r1.to_string_lossy().into_owned();
+        let url2 = r2.to_string_lossy().into_owned();
+
+        // A local repo with no remote can't push.
+        let root = dir.path().join("local");
+        fs::create_dir(&root).unwrap();
+        g.init(&root).await.unwrap();
+        fs::write(root.join("f"), "1").unwrap();
+        g.stage(&root, &["f".into()]).await.unwrap();
+        g.commit(&root, "first").await.unwrap();
+        assert!(g.push(&root, None, None).await.is_err());
+
+        // Add, rename, change URL, add a second remote.
+        g.add_remote(&root, "origin", &url2).await.unwrap();
+        assert!(
+            g.add_remote(&root, "origin", &url1).await.is_err(),
+            "duplicate"
+        );
+        g.set_remote_url(&root, "origin", &url1).await.unwrap();
+        g.rename_remote(&root, "origin", "main-remote")
+            .await
+            .unwrap();
+        g.add_remote(&root, "backup", &url2).await.unwrap();
+        let remotes = g.remotes_detailed(&root).await.unwrap();
+        assert_eq!(
+            remotes
+                .iter()
+                .map(|r| (r.name.as_str(), r.fetch_url.as_str()))
+                .collect::<Vec<_>>(),
+            [("backup", url2.as_str()), ("main-remote", url1.as_str())]
+        );
+
+        // Publish to a chosen remote; the branch then tracks it.
+        g.push(&root, None, Some("backup")).await.unwrap();
+        assert_eq!(
+            g.status(&root, None).await.unwrap().upstream.as_deref(),
+            Some("backup/main")
+        );
+
+        // Track a branch that already exists on another remote.
+        g.push(&root, None, None).await.unwrap(); // to backup (upstream)
+        g.local(&root, &["push", "main-remote", "HEAD"])
+            .await
+            .unwrap();
+        g.fetch(&root, None, Some("main-remote")).await.unwrap();
+        g.set_upstream(&root, "main-remote/main").await.unwrap();
+        assert_eq!(
+            g.status(&root, None).await.unwrap().upstream.as_deref(),
+            Some("main-remote/main")
+        );
+
+        g.remove_remote(&root, "backup").await.unwrap();
+        assert!(
+            !g.branches(&root)
+                .await
+                .unwrap()
+                .remote
+                .iter()
+                .any(|r| r.starts_with("backup/"))
+        );
+        assert!(g.remove_remote(&root, "nope").await.is_err());
+    }
+
+    async fn commit_file(g: &Git, root: &Path, file: &str, content: &str, msg: &str) {
+        fs::write(root.join(file), content).unwrap();
+        g.stage(root, &[file.into()]).await.unwrap();
+        g.commit(root, msg).await.unwrap();
+    }
+
+    #[test]
+    fn parses_upstream_track() {
+        assert_eq!(parse_track(""), (0, 0, false));
+        assert_eq!(parse_track("[ahead 2]"), (2, 0, false));
+        assert_eq!(parse_track("[ahead 1, behind 3]"), (1, 3, false));
+        assert_eq!(parse_track("[gone]"), (0, 0, true));
+    }
+
+    #[tokio::test]
+    async fn delete_rename_and_merge_branches() {
+        let (_d, g, root) = repo().await;
+        commit_file(&g, &root, "x.json", "{\"v\": 0}\n", "base").await;
+
+        // A merged branch deletes; an unmerged one needs force.
+        g.create_branch(&root, "merged").await.unwrap();
+        g.switch(&root, "main").await.unwrap();
+        g.delete_branch(&root, "merged", false).await.unwrap();
+        g.create_branch(&root, "feature").await.unwrap();
+        commit_file(&g, &root, "f.json", "{}\n", "feature work").await;
+        g.switch(&root, "main").await.unwrap();
+        match g.delete_branch(&root, "feature", false).await {
+            Err(AppError::GitNotMerged(name)) => assert_eq!(name, "feature"),
+            other => panic!("{other:?}"),
+        }
+
+        // Rename, then merge cleanly into main; now it deletes without force.
+        g.rename_branch(&root, "feature", "feature-2")
+            .await
+            .unwrap();
+        let names: Vec<String> = g
+            .branches(&root)
+            .await
+            .unwrap()
+            .local
+            .into_iter()
+            .map(|b| b.name)
+            .collect();
+        assert_eq!(names, ["feature-2", "main"]);
+        assert!(!g.merge(&root, "feature-2").await.unwrap());
+        assert!(root.join("f.json").exists());
+        g.delete_branch(&root, "feature-2", false).await.unwrap();
+
+        // Conflicting merge stops mid-merge and can be aborted.
+        g.create_branch(&root, "other").await.unwrap();
+        commit_file(&g, &root, "x.json", "{\"v\": 1}\n", "other").await;
+        g.switch(&root, "main").await.unwrap();
+        commit_file(&g, &root, "x.json", "{\"v\": 2}\n", "main").await;
+        assert!(g.merge(&root, "other").await.unwrap());
+        assert!(g.status(&root, None).await.unwrap().merging);
+        g.abort_merge(&root).await.unwrap();
+
+        // Switching with local changes in the way is a GitLocalChanges error.
+        fs::write(root.join("x.json"), "{\"v\": \"local\"}\n").unwrap();
+        assert!(matches!(
+            g.switch(&root, "other").await,
+            Err(AppError::GitLocalChanges(_))
+        ));
+        assert!(g.delete_branch(&root, "-D", true).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn stash_amend_show_and_paged_log() {
+        let (_d, g, root) = repo().await;
+        commit_file(&g, &root, "a.json", "1\n", "first").await;
+        commit_file(&g, &root, "a.json", "2\n", "second").await;
+
+        // Paged history and commit details.
+        let page = g.log(&root, None, 1, 1).await.unwrap();
+        assert_eq!(page[0].subject, "first");
+        let shown = g.show(&root, &page[0].hash).await.unwrap();
+        assert!(shown.contains("first") && shown.contains("+1"), "{shown}");
+        assert!(g.show(&root, "HEAD; rm -rf").await.is_err());
+
+        // Amend replaces the last commit's message and adds staged changes.
+        fs::write(root.join("b.json"), "b\n").unwrap();
+        g.stage(&root, &["b.json".into()]).await.unwrap();
+        g.commit_opts(&root, "second, amended", true).await.unwrap();
+        assert_eq!(
+            g.last_commit_message(&root).await.unwrap(),
+            "second, amended"
+        );
+        assert_eq!(g.log(&root, None, 10, 0).await.unwrap().len(), 2);
+
+        // Stash everything (including new files), then pop it back.
+        assert!(!g.stash_push(&root, "").await.unwrap(), "nothing to stash");
+        fs::write(root.join("a.json"), "3\n").unwrap();
+        fs::write(root.join("new.json"), "n\n").unwrap();
+        assert!(g.stash_push(&root, "wip").await.unwrap());
+        let left = g.status(&root, None).await.unwrap().files;
+        assert!(left.is_empty(), "{left:?}");
+        let list = g.stash_list(&root).await.unwrap();
+        assert_eq!((list.len(), list[0].index), (1, 0));
+        assert!(list[0].message.contains("wip"));
+        assert!(!g.stash_apply(&root, 0, true).await.unwrap());
+        assert_eq!(fs::read_to_string(root.join("a.json")).unwrap(), "3\n");
+        assert!(root.join("new.json").exists());
+        assert!(g.stash_list(&root).await.unwrap().is_empty());
+
+        // A stash that conflicts with a later commit stops with conflicts and is kept.
+        g.stash_push(&root, "conflicting").await.unwrap();
+        commit_file(&g, &root, "a.json", "4\n", "third").await;
+        assert!(g.stash_apply(&root, 0, true).await.unwrap());
+        assert!(
+            g.status(&root, None)
+                .await
+                .unwrap()
+                .files
+                .iter()
+                .any(|f| f.conflicted)
+        );
+        assert_eq!(g.stash_list(&root).await.unwrap().len(), 1);
+        g.local(&root, &["reset", "--hard"]).await.unwrap();
+        g.stash_drop(&root, 0).await.unwrap();
+        assert!(g.stash_list(&root).await.unwrap().is_empty());
+    }
+
+    #[test]
+    fn ssh_helpers() {
+        assert!(is_ssh_url("git@github.com:team/apis.git"));
+        assert!(is_ssh_url("ssh://git@host:2222/x.git"));
+        assert!(!is_ssh_url("https://github.com/a/b.git"));
+        assert!(!is_ssh_url("C:\\repos\\x.git"));
+        assert!(!is_ssh_url("/srv/git/x.git"));
+        assert!(!is_ssh_url("./a:b"));
+        assert_eq!(
+            ssh_prompt_key_path("Enter passphrase for key '/c/Users/Me/.ssh/id_ed25519': "),
+            Some("/c/Users/Me/.ssh/id_ed25519")
+        );
+        assert_eq!(
+            ssh_prompt_key_path("Are you sure you want to continue connecting (yes/no)?"),
+            None
+        );
+        assert_eq!(
+            normalize_key_path("/c/Users/Me/.ssh/id_ed25519"),
+            normalize_key_path("C:\\Users\\Me\\.ssh\\id_ed25519")
+                .replace("c:", if cfg!(windows) { "c:" } else { "C:" })
+        );
+        assert_eq!(
+            normalize_key_path("/home/me//.ssh/id_rsa"),
+            "/home/me/.ssh/id_rsa"
+        );
+        assert!(has_conflict_markers(
+            "a\r\n<<<<<<< HEAD\r\nx\r\n=======\r\ny\r\n>>>>>>> b\r\n"
+        ));
+        assert!(!has_conflict_markers(
+            "{\"note\": \"======= not a marker\"}"
+        ));
+        assert!(conflict_side_missing('D', 'U', true) && !conflict_side_missing('D', 'U', false));
+        assert!(conflict_side_missing('A', 'U', false) && conflict_side_missing('U', 'A', true));
+    }
+
+    #[tokio::test]
+    async fn resolve_conflicts_safely() {
+        let (_d, g, root) = repo().await;
+        commit_file(&g, &root, "a.json", "{\"v\": 0}\n", "base").await;
+        commit_file(&g, &root, "gone.json", "{}\n", "base 2").await;
+        g.create_branch(&root, "theirs").await.unwrap();
+        commit_file(&g, &root, "a.json", "{\"v\": \"theirs\"}\n", "theirs").await;
+        commit_file(&g, &root, "gone.json", "{\"x\": 1}\n", "theirs edits gone").await;
+        g.switch(&root, "main").await.unwrap();
+        commit_file(&g, &root, "a.json", "{\"v\": \"ours\"}\n", "ours").await;
+        g.local(&root, &["rm", "-q", "gone.json"]).await.unwrap();
+        g.commit(&root, "ours deletes gone").await.unwrap();
+
+        assert!(g.merge(&root, "theirs").await.unwrap());
+        let st = g.status(&root, None).await.unwrap();
+        let gone = st.files.iter().find(|f| f.path == "gone.json").unwrap();
+        assert_eq!((gone.index, gone.worktree), ('D', 'U'));
+
+        // Markers and invalid JSON can't be marked resolved.
+        assert!(matches!(
+            g.mark_resolved(&root, "a.json").await,
+            Err(AppError::InvalidInput(m)) if m.contains("conflict markers")
+        ));
+        fs::write(root.join("a.json"), "{\"v\": ").unwrap();
+        assert!(matches!(
+            g.mark_resolved(&root, "a.json").await,
+            Err(AppError::InvalidInput(m)) if m.contains("valid JSON")
+        ));
+
+        // Keep theirs for a.json; keep ours (deleted) for gone.json.
+        g.resolve_conflict(&root, "a.json", false).await.unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("a.json")).unwrap(),
+            "{\"v\": \"theirs\"}\n"
+        );
+        g.resolve_conflict(&root, "gone.json", true).await.unwrap();
+        assert!(!root.join("gone.json").exists());
+        let st = g.status(&root, None).await.unwrap();
+        assert!(st.merging && !st.files.iter().any(|f| f.conflicted));
+        assert!(
+            g.resolve_conflict(&root, "a.json", true).await.is_err(),
+            "no longer in conflict"
+        );
+        g.commit(&root, "merge theirs").await.unwrap();
+        assert!(!g.status(&root, None).await.unwrap().merging);
     }
 
     #[tokio::test]

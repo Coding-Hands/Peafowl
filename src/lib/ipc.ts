@@ -161,14 +161,51 @@ export const ipc = {
     unstage: (workspacePath: string, paths: string[]) => invoke<void>("git_unstage", { workspacePath, paths }),
     discard: (workspacePath: string, tracked: string[], untracked: string[]) =>
       invoke<void>("git_discard", { workspacePath, tracked, untracked }),
-    commit: (workspacePath: string, message: string, confirmed: boolean) =>
-      invoke<CommitOutcome>("git_commit", { workspacePath, message, confirmed }),
-    log: (workspacePath: string, allFiles: boolean) => invoke<GitCommit[]>("git_log", { workspacePath, allFiles }),
-    switchBranch: (workspacePath: string, name: string, create: boolean) =>
-      invoke<void>("git_switch", { workspacePath, name, create }),
+    /** With `amend`, replaces the last commit (its changes plus anything staged). */
+    commit: (workspacePath: string, message: string, confirmed: boolean, amend = false) =>
+      invoke<CommitOutcome>("git_commit", { workspacePath, message, confirmed, amend }),
+    log: (workspacePath: string, allFiles: boolean, skip = 0, limit = 50) =>
+      invoke<GitCommit[]>("git_log", { workspacePath, allFiles, skip, limit }),
+    lastCommitMessage: (workspacePath: string) => invoke<string>("git_last_commit_message", { workspacePath }),
+    /** One commit's details, file summary and patch. */
+    show: (workspacePath: string, hash: string) => invoke<string>("git_show", { workspacePath, hash }),
+    /** With `track` ("origin/x"), creates local branch `name` tracking it. */
+    switchBranch: (workspacePath: string, name: string, create: boolean, track: string | null = null) =>
+      invoke<void>("git_switch", { workspacePath, name, create, track }),
+    deleteBranch: (workspacePath: string, name: string, force: boolean) =>
+      invoke<void>("git_delete_branch", { workspacePath, name, force }),
+    renameBranch: (workspacePath: string, oldName: string, newName: string) =>
+      invoke<void>("git_rename_branch", { workspacePath, old: oldName, new: newName }),
+    deleteRemoteBranch: (workspacePath: string, remote: string, name: string) =>
+      invoke<void>("git_delete_remote_branch", { workspacePath, remote, name }),
+    /** Returns true if the merge stopped with conflicts. */
+    mergeBranch: (workspacePath: string, name: string) => invoke<boolean>("git_merge_branch", { workspacePath, name }),
+    /** Returns false if there was nothing to stash. */
+    stashPush: (workspacePath: string, message: string) => invoke<boolean>("git_stash_push", { workspacePath, message }),
+    /** Returns true if applying stopped with conflicts (the stash is then kept). */
+    stashApply: (workspacePath: string, index: number, pop: boolean) =>
+      invoke<boolean>("git_stash_apply", { workspacePath, index, pop }),
+    stashDrop: (workspacePath: string, index: number) => invoke<void>("git_stash_drop", { workspacePath, index }),
+    /** Resolves a conflicted file by keeping one side whole ("ours" is the current branch). */
+    resolveConflict: (workspacePath: string, path: string, side: "ours" | "theirs") =>
+      invoke<void>("git_resolve_conflict", { workspacePath, path, side }),
+    /** Stages a conflicted file; refused while it has conflict markers or invalid JSON. */
+    markResolved: (workspacePath: string, path: string) => invoke<void>("git_mark_resolved", { workspacePath, path }),
+    /** Opens a repository file in the system's default app for its type. */
+    openFile: (workspacePath: string, path: string) => invoke<void>("git_open_file", { workspacePath, path }),
+    setSshPassphrase: (keyPath: string, passphrase: string) =>
+      invoke<Settings>("git_set_ssh_passphrase", { keyPath, passphrase }),
+    removeSshPassphrase: (keyPath: string) => invoke<Settings>("git_remove_ssh_passphrase", { keyPath }),
     fetch: (workspacePath: string) => invoke<void>("git_fetch", { workspacePath }),
     pull: (workspacePath: string) => invoke<void>("git_pull", { workspacePath }),
-    push: (workspacePath: string) => invoke<void>("git_push", { workspacePath }),
+    /** Pushes to the upstream; a branch without one is published to `remote` (or the default remote). */
+    push: (workspacePath: string, remote: string | null = null) => invoke<void>("git_push", { workspacePath, remote }),
+    addRemote: (workspacePath: string, name: string, url: string) =>
+      invoke<void>("git_add_remote", { workspacePath, name, url }),
+    updateRemote: (workspacePath: string, name: string, newName: string | null, url: string | null) =>
+      invoke<void>("git_update_remote", { workspacePath, name, newName, url }),
+    removeRemote: (workspacePath: string, name: string) => invoke<void>("git_remove_remote", { workspacePath, name }),
+    setUpstream: (workspacePath: string, upstream: string) => invoke<void>("git_set_upstream", { workspacePath, upstream }),
     mergeUpstream: (workspacePath: string) => invoke<boolean>("git_merge_upstream", { workspacePath }),
     abortMerge: (workspacePath: string) => invoke<void>("git_abort_merge", { workspacePath }),
     cancel: () => invoke<boolean>("git_cancel"),

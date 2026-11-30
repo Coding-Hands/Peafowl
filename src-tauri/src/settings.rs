@@ -47,6 +47,9 @@ pub struct Settings {
     /// HTTPS Git hosts with an app-stored access token (the token itself is
     /// in the OS credential store).
     pub git_hosts: Vec<GitHost>,
+    /// SSH key files with an app-stored passphrase (the passphrase itself is
+    /// in the OS credential store).
+    pub ssh_keys: Vec<String>,
     /// Workspaces whose scripts may run (plan §6.5). Scripts in other
     /// workspaces (cloned, pulled or opened from elsewhere) are skipped until
     /// the user reviews and trusts them.
@@ -166,6 +169,24 @@ impl SettingsStore {
 
     pub fn remove_git_host(&self, host: &str) -> AppResult<Settings> {
         self.update(|s| s.git_hosts.retain(|h| h.host != host))
+    }
+
+    pub fn add_ssh_key(&self, path: String) -> AppResult<Settings> {
+        self.update(move |s| {
+            let key = crate::git::normalize_key_path(&path);
+            s.ssh_keys
+                .retain(|k| crate::git::normalize_key_path(k) != key);
+            s.ssh_keys.push(path);
+            s.ssh_keys.sort();
+        })
+    }
+
+    pub fn remove_ssh_key(&self, path: &str) -> AppResult<Settings> {
+        let key = crate::git::normalize_key_path(path);
+        self.update(move |s| {
+            s.ssh_keys
+                .retain(|k| crate::git::normalize_key_path(k) != key)
+        })
     }
 
     pub fn is_trusted(&self, path: &str) -> bool {

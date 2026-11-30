@@ -1,7 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
+  Archive,
+  ArchiveRestore,
   ArrowDown,
   ArrowUp,
+  Cloud,
+  Check,
+  Copy,
+  ExternalLink,
   GitBranch,
   GitCommitHorizontal,
   Loader2,
@@ -9,6 +15,7 @@ import {
   Plus,
   RefreshCw,
   Square,
+  Trash2,
   TriangleExclamationPoint,
   Undo2,
   X,
@@ -19,6 +26,8 @@ import type { FileChange, RepoInfo } from "../lib/types";
 import { cn, shortcutLabel } from "../lib/utils";
 import { useApp } from "../store/app";
 import { isStaged, isUnstaged, useGit } from "../store/git";
+import { BranchesDialog } from "./BranchesDialog";
+import { PublishDialog, RemotesDialog } from "./RemotesDialog";
 import { Button, IconButton, Modal } from "./ui";
 
 /** The Source control tab. */
@@ -84,6 +93,7 @@ function Feedback() {
   const notice = useGit((s) => s.notice);
   const dismiss = useGit((s) => s.dismiss);
   const mergeUpstream = useGit((s) => s.mergeUpstream);
+  const stash = useGit((s) => s.stash);
   if (!error && !notice) return null;
   return (
     <div
@@ -101,6 +111,11 @@ function Feedback() {
             Merge remote changes
           </Button>
         )}
+        {error?.kind === "gitLocalChanges" && (
+          <Button className="mt-2 h-7 text-xs" onClick={stash} title="Set your changes aside, then try again">
+            <Archive className="size-3.5" /> Stash my changes
+          </Button>
+        )}
       </div>
       <IconButton label="Dismiss" onClick={dismiss} className="-my-1 size-6">
         <X className="size-3.5" />
@@ -111,7 +126,10 @@ function Feedback() {
 
 function RepoView({ repo }: { repo: RepoInfo }) {
   const selected = useGit((s) => s.selected);
+  const selectedCommit = useGit((s) => s.selectedCommit);
+  const log = useGit((s) => s.log);
   const diff = useGit((s) => s.diff);
+  const commit = selectedCommit ? log.find((c) => c.hash === selectedCommit) : undefined;
   return (
     <div className="flex h-full min-h-0 flex-col">
       <Toolbar repo={repo} />
@@ -127,32 +145,55 @@ function RepoView({ repo }: { repo: RepoInfo }) {
         <Panel id="diff" minSize="30">
           <div className="flex h-full min-h-0 flex-col">
             <div className="shrink-0 truncate border-b border-line px-3 py-2 font-mono text-xs text-muted">
-              {selected ? `${selected.path}${selected.staged ? " (staged)" : ""}` : "Select a file to see its changes"}
+              {selected
+                ? `${selected.path}${selected.staged ? " (staged)" : ""}`
+                : selectedCommit
+                  ? `Commit ${commit?.short ?? selectedCommit.slice(0, 7)}${commit ? ` — ${commit.subject}` : ""}`
+                  : "Select a file to see its changes"}
             </div>
             <div className="min-h-0 flex-1 overflow-auto">{diff !== null && <DiffView diff={diff} />}</div>
           </div>
         </Panel>
       </Group>
+      <RemotesDialog remotes={repo.remotes} />
+      <BranchesDialog branches={repo.branches} remotes={repo.remotes.map((r) => r.name)} />
+      <PublishDialog remotes={repo.remotes} branch={repo.branches.current ?? ""} />
     </div>
   );
 }
 
 function Toolbar({ repo }: { repo: RepoInfo }) {
   const busy = useGit((s) => s.busy);
-  const { fetch, pull, push, refresh, cancel, switchBranch } = useGit.getState();
+  const { fetch, pull, push, refresh, cancel, switchBranch, setUpstream, setRemotesOpen, setPublishOpen, setBranchesOpen } =
+    useGit.getState();
   const askName = useApp((s) => s.askName);
   const st = repo.status;
   const network = busy === "fetch" || busy === "pull" || busy === "push";
   const current = repo.branches.current ?? "";
+  const hasRemote = repo.remotes.length > 0;
+  // A branch with the same name on a remote that this branch could track (enables Pull).
+  const trackable =
+    !st.upstream && current
+      ? repo.remotes.map((r) => `${r.name}/${current}`).find((b) => repo.branches.remote.includes(b))
+      : undefined;
+  const onPush = () => {
+    if (!st.upstream && repo.remotes.length > 1) setPublishOpen(true);
+    else void push();
+  };
 
   const onBranch = async (value: string) => {
     if (value === "\u0000new") {
       const name = await askName({ title: "New branch", label: "Branch name", initial: "", confirmLabel: "Create and switch" });
       if (name) await switchBranch(name, true);
+    } else if (value === "\u0000manage") {
+      setBranchesOpen(true);
     } else if (value && value !== current) {
-      // "origin/x" creates a local tracking branch "x".
-      const local = value.includes("/") && repo.branches.remote.includes(value) ? value.slice(value.indexOf("/") + 1) : value;
-      await switchBranch(local, false);
+      if (repo.branches.remote.includes(value)) {
+        // "origin/x" creates a local branch "x" that tracks it.
+        await switchBranch(value.slice(value.indexOf("/") + 1), false, value);
+      } else {
+        await switchBranch(value, false);
+      }
     }
   };
 
@@ -185,19 +226,35 @@ function Toolbar({ repo }: { repo: RepoInfo }) {
             </optgroup>
           )}
           <option value={"\u0000new"}>New branch…</option>
+          <option value={"\u0000manage"}>Manage branches…</option>
         </select>
       </label>
-      <span className="text-xs text-muted" title={st.upstream ? `Compared with ${st.upstream}` : undefined}>
-        {st.upstream ? (
-          <>
-            <ArrowUp className="inline size-3" /> {st.ahead} <ArrowDown className="ml-1 inline size-3" /> {st.behind}
-          </>
-        ) : repo.remoteUrl ? (
-          "Not published yet"
-        ) : (
-          "No remote"
-        )}
-      </span>
+      {st.upstream ? (
+        <span className="text-xs text-muted" title={`Compared with ${st.upstream}`}>
+          <ArrowUp className="inline size-3" /> {st.ahead} <ArrowDown className="ml-1 inline size-3" /> {st.behind}
+        </span>
+      ) : hasRemote ? (
+        <>
+          <span className="text-xs text-muted">Not published yet</span>
+          {trackable && (
+            <Button
+              className="h-7 text-xs"
+              disabled={busy !== null}
+              onClick={() => void setUpstream(trackable)}
+              title={`Compare with ${trackable}, and pull from and push to it`}
+            >
+              Track {trackable}
+            </Button>
+          )}
+        </>
+      ) : (
+        <span className="text-xs text-muted">
+          No remote ·{" "}
+          <button type="button" className="font-medium text-accent hover:underline" onClick={() => setRemotesOpen(true)}>
+            Add remote…
+          </button>
+        </span>
+      )}
       <div className="ml-auto flex items-center gap-1.5">
         {network ? (
           <>
@@ -211,17 +268,24 @@ function Toolbar({ repo }: { repo: RepoInfo }) {
           </>
         ) : (
           <>
-            <Button onClick={fetch} disabled={busy !== null || !repo.remoteUrl} title="Download remote changes without applying them">
+            <Button onClick={fetch} disabled={busy !== null || !hasRemote} title="Download remote changes without applying them">
               Fetch
             </Button>
             <Button onClick={pull} disabled={busy !== null || !st.upstream} title="Fast-forward to the remote branch">
               <ArrowDown className="size-3.5" /> Pull
             </Button>
-            <Button onClick={push} disabled={busy !== null || !repo.remoteUrl || st.merging} title="Upload your commits">
+            <Button
+              onClick={onPush}
+              disabled={busy !== null || !hasRemote || st.merging}
+              title={st.upstream ? `Upload your commits to ${st.upstream}` : "Publish this branch"}
+            >
               <ArrowUp className="size-3.5" /> Push
             </Button>
           </>
         )}
+        <IconButton label="Remotes" onClick={() => setRemotesOpen(true)}>
+          <Cloud className="size-4" />
+        </IconButton>
         <IconButton label="Refresh" onClick={() => void refresh()} disabled={busy !== null}>
           <RefreshCw className="size-4" />
         </IconButton>
@@ -237,8 +301,9 @@ function Banners({ repo }: { repo: RepoInfo }) {
     <>
       {repo.status.merging && (
         <Banner>
-          A merge is in progress{conflicts ? ` with conflicts in ${conflicts} file${conflicts === 1 ? "" : "s"}` : ""}.
-          Resolve conflicts in your editor, stage the files and commit, or{" "}
+          {conflicts
+            ? `A merge is in progress with conflicts in ${conflicts} file${conflicts === 1 ? "" : "s"}. For each one, keep your version or theirs, or edit it and mark it resolved. Then commit to finish the merge, or `
+            : "All conflicts are resolved. Commit to finish the merge, or "}
           <button type="button" className="font-semibold underline" onClick={abortMerge}>
             abort the merge
           </button>
@@ -314,22 +379,36 @@ function ChangesColumn({ repo }: { repo: RepoInfo }) {
   const allFiles = useGit((s) => s.allFiles);
   const setAllFiles = useGit((s) => s.setAllFiles);
   const { stage, unstage, discard } = useGit.getState();
+  const busy = useGit((s) => s.busy);
+  const stash = useGit((s) => s.stash);
   const files = repo.status.files;
   const conflicted = files.filter((f) => f.conflicted);
   const staged = files.filter(isStaged);
   const unstaged = files.filter(isUnstaged);
+  const hasCommits = repo.branches.local.length > 0;
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-auto">
-      <CommitBox stagedCount={staged.length} merging={repo.status.merging} />
-      <label className="flex items-center gap-1.5 px-3 pb-1 text-xs text-muted">
-        <input type="checkbox" checked={allFiles} onChange={(e) => void setAllFiles(e.target.checked)} className="accent-[var(--accent)]" />
-        Whole repository{repo.workspacePrefix ? ` (not just ${repo.workspacePrefix}/)` : ""}
-      </label>
+      <CommitBox repo={repo} stagedCount={staged.length} />
+      <div className="flex items-center gap-2 px-3 pb-1">
+        <label className="flex flex-1 items-center gap-1.5 text-xs text-muted">
+          <input type="checkbox" checked={allFiles} onChange={(e) => void setAllFiles(e.target.checked)} className="accent-[var(--accent)]" />
+          Whole repository{repo.workspacePrefix ? ` (not just ${repo.workspacePrefix}/)` : ""}
+        </label>
+        {hasCommits && (
+          <Button
+            variant="ghost"
+            className="h-6 px-1.5 text-xs text-muted"
+            disabled={busy !== null || files.length === 0 || conflicted.length > 0 || repo.status.merging}
+            onClick={stash}
+            title="Set aside all changes in the repository (including new files), so you can switch branches or pull. Restore them from Stashes."
+          >
+            <Archive className="size-3.5" /> Stash
+          </Button>
+        )}
+      </div>
       {files.length === 0 && <p className="px-3 py-2 text-muted">No changes.</p>}
-      {conflicted.length > 0 && (
-        <FileGroup title="Conflicts" files={conflicted} staged={false} repo={repo} action={{ label: "Mark resolved (stage)", icon: Plus, run: (p) => stage(p) }} />
-      )}
+      {conflicted.length > 0 && <ConflictGroup files={conflicted} repo={repo} />}
       {staged.length > 0 && (
         <FileGroup
           title="Staged"
@@ -349,8 +428,147 @@ function ChangesColumn({ repo }: { repo: RepoInfo }) {
           onDiscard={(f) => discard(f)}
         />
       )}
-      <History />
+      <div className="mt-auto">
+        <Stashes repo={repo} />
+        <History />
+      </div>
     </div>
+  );
+}
+
+function Stashes({ repo }: { repo: RepoInfo }) {
+  const busy = useGit((s) => s.busy);
+  const { applyStash, dropStash } = useGit.getState();
+  const [open, setOpen] = useState(true);
+  if (!repo.stashes.length) return null;
+  return (
+    <section className="border-t border-line" aria-label="Stashes">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex h-8 w-full items-center px-3 text-left text-xs font-semibold tracking-wide text-muted uppercase hover:bg-hover"
+      >
+        Stashes <span className="ml-1 font-normal">{repo.stashes.length}</span>
+      </button>
+      {open && (
+        <ul className="pb-1 text-xs">
+          {repo.stashes.map((st) => (
+            <li key={st.index} className="group flex items-center gap-2 py-0.5 pr-1.5 pl-3" title={new Date(st.date).toLocaleString()}>
+              <span className="min-w-0 flex-1 truncate">{st.message}</span>
+              <span className="shrink-0 text-muted group-focus-within:hidden group-hover:hidden">
+                {new Date(st.date).toLocaleDateString()}
+              </span>
+              <div className="hidden gap-0.5 group-focus-within:flex group-hover:flex">
+                <IconButton
+                  label={`Restore and remove: ${st.message}`}
+                  disabled={busy !== null}
+                  onClick={() => void applyStash(st.index, true)}
+                  className="size-6"
+                >
+                  <ArchiveRestore className="size-3.5" />
+                </IconButton>
+                <IconButton
+                  label={`Apply and keep: ${st.message}`}
+                  disabled={busy !== null}
+                  onClick={() => void applyStash(st.index, false)}
+                  className="size-6"
+                >
+                  <Copy className="size-3.5" />
+                </IconButton>
+                <IconButton label={`Drop: ${st.message}`} disabled={busy !== null} onClick={() => void dropStash(st.index)} className="size-6">
+                  <Trash2 className="size-3.5" />
+                </IconButton>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** What happened to a conflicted file on each side (porcelain v2 "XY": X is ours, Y is theirs). */
+const CONFLICT_LABELS: Record<string, string> = {
+  UU: "Changed on both sides",
+  AA: "Added on both sides",
+  DU: "Deleted by you, changed by them",
+  UD: "Changed by you, deleted by them",
+  AU: "Added by you",
+  UA: "Added by them",
+  DD: "Deleted on both sides",
+};
+
+function ConflictGroup({ files, repo }: { files: FileChange[]; repo: RepoInfo }) {
+  const selected = useGit((s) => s.selected);
+  const select = useGit((s) => s.select);
+  const busy = useGit((s) => s.busy);
+  const { resolveConflict, markResolved, openFile } = useGit.getState();
+  const display = (path: string) =>
+    repo.workspacePrefix && path.startsWith(`${repo.workspacePrefix}/`) ? path.slice(repo.workspacePrefix.length + 1) : path;
+  const small = "h-6 px-2 text-xs";
+
+  return (
+    <section className="border-t border-line" aria-label="Conflicts">
+      <div className="flex h-8 items-center pr-1.5 pl-3">
+        <h3 className="flex-1 text-xs font-semibold tracking-wide text-warn uppercase">
+          Conflicts <span className="font-normal">{files.length}</span>
+        </h3>
+      </div>
+      <ul>
+        {files.map((f) => {
+          const kind = `${f.index}${f.worktree}`;
+          const isSel = selected?.path === f.path && !selected.staged;
+          const exists = !["DU", "DD"].includes(kind);
+          return (
+            <li key={f.path} className={cn("border-b border-line/60 pb-1.5 last:border-b-0", isSel && "bg-hover")}>
+              <button
+                type="button"
+                onClick={() => void select({ path: f.path, staged: false, untracked: false })}
+                aria-current={isSel}
+                title={f.path}
+                className="flex h-7 w-full items-center gap-2 px-3 text-left hover:bg-hover"
+              >
+                <span className="w-4 shrink-0 text-center font-mono text-[11px] font-semibold text-warn">U</span>
+                <span className="truncate font-mono text-[12px]">{display(f.path)}</span>
+                <span className="ml-auto shrink-0 text-[11px] text-muted">{CONFLICT_LABELS[kind] ?? "Conflict"}</span>
+              </button>
+              <div className="flex flex-wrap gap-1 pl-9" role="group" aria-label={`Resolve ${f.path}`}>
+                <Button
+                  className={small}
+                  disabled={busy !== null}
+                  onClick={() => void resolveConflict(f.path, "ours")}
+                  title="Keep your version (the current branch) and drop the other side's changes to this file"
+                >
+                  Keep mine
+                </Button>
+                <Button
+                  className={small}
+                  disabled={busy !== null}
+                  onClick={() => void resolveConflict(f.path, "theirs")}
+                  title="Keep the incoming version (the branch being merged, or the stash) and drop your changes to this file"
+                >
+                  Keep theirs
+                </Button>
+                {exists && (
+                  <Button className={small} disabled={busy !== null} onClick={() => void openFile(f.path)} title="Edit the file in your editor">
+                    <ExternalLink className="size-3" /> Open
+                  </Button>
+                )}
+                <Button
+                  className={small}
+                  disabled={busy !== null}
+                  onClick={() => void markResolved(f.path)}
+                  title="You edited the file and removed the conflict markers: stage it as resolved"
+                >
+                  <Check className="size-3" /> Mark resolved
+                </Button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -433,16 +651,40 @@ function FileGroup({
   );
 }
 
-function CommitBox({ stagedCount, merging }: { stagedCount: number; merging: boolean }) {
+function CommitBox({ repo, stagedCount }: { repo: RepoInfo; stagedCount: number }) {
   const [message, setMessage] = useState("");
+  const [amend, setAmend] = useState(false);
   const commit = useGit((s) => s.commit);
   const busy = useGit((s) => s.busy);
   const pending = useGit((s) => s.pendingFindings);
   const cancelCommit = useGit((s) => s.cancelCommit);
-  const canCommit = stagedCount > 0 && message.trim() !== "" && busy === null;
+  const showError = useApp((s) => s.showError);
+  const workspace = useApp((s) => s.workspace?.path);
+  const st = repo.status;
+  const merging = st.merging;
+  // The last commit is already on the remote: amending would need a force push.
+  const pushed = !!st.upstream && st.ahead === 0;
+  const canAmend = repo.branches.local.length > 0 && !merging && !pushed;
+  const amending = amend && canAmend;
+  const canCommit = (stagedCount > 0 || amending) && message.trim() !== "" && busy === null;
 
   const submit = async (confirmed = false) => {
-    if (await commit(confirmed ? (pending?.message ?? message) : message, confirmed)) setMessage("");
+    const text = confirmed ? (pending?.message ?? message) : message;
+    if (await commit(text, confirmed, confirmed ? (pending?.amend ?? amending) : amending)) {
+      setMessage("");
+      setAmend(false);
+    }
+  };
+
+  const toggleAmend = async (on: boolean) => {
+    setAmend(on);
+    if (on && !message.trim() && workspace) {
+      try {
+        setMessage(await ipc.git.lastCommitMessage(workspace));
+      } catch (err) {
+        showError(toAppError(err));
+      }
+    }
   };
 
   return (
@@ -450,7 +692,7 @@ function CommitBox({ stagedCount, merging }: { stagedCount: number; merging: boo
       <textarea
         value={message}
         rows={3}
-        placeholder={merging ? "Merge commit message" : "Commit message"}
+        placeholder={merging ? "Merge commit message" : amending ? "New message for the last commit" : "Commit message"}
         aria-label="Commit message"
         onChange={(e) => setMessage(e.target.value)}
         onKeyDown={(e) => {
@@ -464,8 +706,31 @@ function CommitBox({ stagedCount, merging }: { stagedCount: number; merging: boo
       />
       <Button variant="primary" disabled={!canCommit} onClick={() => void submit()} title={`Commit (${shortcutLabel("Mod+Enter")})`}>
         {busy === "commit" ? <Loader2 className="size-3.5 animate-spin" /> : <GitCommitHorizontal className="size-3.5" />}
-        {stagedCount ? `Commit ${stagedCount} file${stagedCount === 1 ? "" : "s"}` : "Stage files to commit"}
+        {amending
+          ? `Amend last commit${stagedCount ? ` (+${stagedCount} file${stagedCount === 1 ? "" : "s"})` : ""}`
+          : stagedCount
+            ? `Commit ${stagedCount} file${stagedCount === 1 ? "" : "s"}`
+            : "Stage files to commit"}
       </Button>
+      {repo.branches.local.length > 0 && !merging && (
+        <label
+          className={cn("flex items-center gap-1.5 text-xs text-muted", !canAmend && "opacity-60")}
+          title={
+            pushed
+              ? "The last commit is already pushed. Amending it would rewrite shared history, which needs a force push."
+              : "Replace the last commit: change its message and add the staged files to it"
+          }
+        >
+          <input
+            type="checkbox"
+            checked={amending}
+            disabled={!canAmend || busy !== null}
+            onChange={(e) => void toggleAmend(e.target.checked)}
+            className="accent-[var(--accent)]"
+          />
+          Amend last commit{pushed ? " (already pushed)" : ""}
+        </label>
+      )}
       <Modal open={!!pending} onClose={cancelCommit} title="Possible secrets in this commit" className="w-[620px]">
         {pending && (
           <div className="flex flex-col gap-3">
@@ -500,27 +765,52 @@ function CommitBox({ stagedCount, merging }: { stagedCount: number; merging: boo
 
 function History() {
   const log = useGit((s) => s.log);
+  const logComplete = useGit((s) => s.logComplete);
+  const selectedCommit = useGit((s) => s.selectedCommit);
+  const { selectCommit, loadMoreLog } = useGit.getState();
   const [open, setOpen] = useState(false);
   if (!log.length) return null;
   return (
-    <section className="mt-auto border-t border-line">
+    <section className="border-t border-line">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
         className="flex h-8 w-full items-center px-3 text-left text-xs font-semibold tracking-wide text-muted uppercase hover:bg-hover"
       >
-        History <span className="ml-1 font-normal">{log.length}</span>
+        History <span className="ml-1 font-normal">{log.length}{logComplete ? "" : "+"}</span>
       </button>
       {open && (
         <ul className="pb-2 text-xs" aria-label="History">
           {log.map((c) => (
-            <li key={c.hash} className="flex gap-2 px-3 py-1" title={`${c.hash}\n${c.author}, ${new Date(c.date).toLocaleString()}`}>
-              <span className="selectable shrink-0 font-mono text-muted">{c.short}</span>
-              <span className="truncate">{c.subject}</span>
-              <span className="ml-auto shrink-0 text-muted">{new Date(c.date).toLocaleDateString()}</span>
+            <li key={c.hash} className="group relative">
+              <button
+                type="button"
+                aria-current={selectedCommit === c.hash}
+                onClick={() => void selectCommit(c.hash)}
+                title={`${c.hash}\n${c.author}, ${new Date(c.date).toLocaleString()}`}
+                className={cn("flex w-full gap-2 px-3 py-1 pr-9 text-left hover:bg-hover", selectedCommit === c.hash && "bg-hover")}
+              >
+                <span className="shrink-0 font-mono text-muted">{c.short}</span>
+                <span className="truncate">{c.subject}</span>
+                <span className="ml-auto shrink-0 text-muted">{new Date(c.date).toLocaleDateString()}</span>
+              </button>
+              <IconButton
+                label={`Copy hash ${c.short}`}
+                onClick={() => void navigator.clipboard?.writeText(c.hash)}
+                className="absolute top-0 right-1.5 hidden size-6 group-focus-within:inline-flex group-hover:inline-flex"
+              >
+                <Copy className="size-3.5" />
+              </IconButton>
             </li>
           ))}
+          {!logComplete && (
+            <li className="px-3 pt-1">
+              <Button variant="ghost" className="h-7 text-xs" onClick={() => void loadMoreLog()}>
+                Load more
+              </Button>
+            </li>
+          )}
         </ul>
       )}
     </section>

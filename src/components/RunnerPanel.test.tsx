@@ -66,7 +66,7 @@ beforeEach(() => {
   useRunner.getState().reset();
   useApp.setState({
     workspace: { id: "w", name: "W", description: null, path: "/ws", collections: [collection], environments: [], warnings: [] },
-    settings: { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], trustedWorkspaces: ["/ws"], skipUpdateChecks: true },
+    settings: { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], sshKeys: [], trustedWorkspaces: ["/ws"], skipUpdateChecks: true },
     tabs: [TAB],
     activeTab: TAB.key,
   });
