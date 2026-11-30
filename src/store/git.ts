@@ -1,7 +1,9 @@
 import { create } from "zustand";
 import { confirmDialog, ipc, toAppError } from "../lib/ipc";
-import type { AppError, CommitOutcome, FileChange, GitCommit, GitOverview, SecretFinding } from "../lib/types";
-import { useApp, type Tab } from "./app";
+import type { AppError, CommitOutcome, FileChange, GitCommit, GitIncoming, GitOverview, SecretFinding } from "../lib/types";
+import { isTabDirty, useApp, type Tab } from "./app";
+import { useDocs } from "./docs";
+import { useEditors } from "./editors";
 
 export interface SelectedFile {
   path: string;
@@ -28,6 +30,16 @@ type Op =
   | "stash";
 
 const LOG_PAGE = 50;
+
+/** Background fetches: on focus at most this often, and on this interval. */
+export const AUTO_FETCH_MIN_GAP_MS = 2 * 60_000;
+export const AUTO_FETCH_INTERVAL_MS = 5 * 60_000;
+
+/** Open tabs with unsaved edits to files a pull would change. */
+export interface PullGuard {
+  tabs: { key: string; label: string }[];
+  resolve: (choice: "theirs" | "mine" | "cancel") => void;
+}
 
 /** A commit offered right after saving (Save and commit). */
 export interface QuickCommit {
@@ -129,6 +141,17 @@ interface GitState {
   publishOpen: boolean;
   /** The Save and commit dialog, after a save that changed files. */
   quickCommit: QuickCommit | null;
+  /** What a pull would bring in (null when the branch isn't behind). */
+  incoming: GitIncoming | null;
+  /** The incoming files inside this workspace, workspace-relative (for the sidebar). */
+  incomingPaths: string[];
+  /** Newest incoming commit the user dismissed the "new commits" bar for. */
+  dismissedIncoming: string | null;
+  /** Why the last background fetch failed, if it did. */
+  fetchError: string | null;
+  backgroundFetching: boolean;
+  /** Asks what to do with unsaved tabs a pull would change. */
+  pullGuard: PullGuard | null;
   /** A short confirmation shown in the top bar ("Committed 1a2b3c4."), cleared after a few seconds. */
   flash: string | null;
   /** The Git identity dialog (from the top bar) is open. */
@@ -154,6 +177,12 @@ interface GitState {
   push: (remote?: string | null) => Promise<void>;
   /** Pulls (fast-forward) if the branch is behind, then pushes if it's ahead. */
   sync: () => Promise<void>;
+  /**
+   * Fetches quietly (no busy state, no sign-in windows), at most every few
+   * minutes unless `force`, then auto-pulls if that's turned on and safe.
+   */
+  autoFetch: (force?: boolean) => Promise<void>;
+  dismissIncoming: () => void;
   setUpstream: (upstream: string) => Promise<void>;
   setRemotesOpen: (open: boolean) => void;
   setPublishOpen: (open: boolean) => void;
@@ -208,6 +237,7 @@ export const useGit = create<GitState>((set, get) => {
     if (!ws || get().busy) return;
     set({ busy: kind, error: null, notice: null });
     try {
+      await background;
       await action(ws);
     } catch (err) {
       const e = toAppError(err);
@@ -230,6 +260,7 @@ export const useGit = create<GitState>((set, get) => {
     if (get().busy) return { kind: "git", message: "Wait for the current Git operation to finish." };
     set({ busy: kind, error: null, notice: null });
     try {
+      await background;
       await action(ws);
       return null;
     } catch (err) {
@@ -243,6 +274,95 @@ export const useGit = create<GitState>((set, get) => {
   }
 
   const currentBranch = () => get().overview?.repo?.branches.current ?? "the current branch";
+
+  /** The running background fetch; Git operations wait for it. */
+  let background: Promise<void> | null = null;
+  let lastAutoFetch = 0;
+
+  /**
+   * Before a pull: open tabs with unsaved edits to files it changes. Asks
+   * whether to drop those edits (take theirs) or keep them; false = cancelled.
+   */
+  async function guardUnsavedTabs(): Promise<boolean> {
+    const changed = new Set(get().incomingPaths);
+    if (!changed.size) return true;
+    const tabs = useApp
+      .getState()
+      .tabs.filter((t) => isTabDirty(t.key) && savedTargets(t).some((target) => changed.has(target.path)))
+      .map((t) => ({ key: t.key, label: t.path ?? t.key }));
+    if (!tabs.length) return true;
+    const choice = await new Promise<"theirs" | "mine" | "cancel">((resolve) => set({ pullGuard: { tabs, resolve } }));
+    set({ pullGuard: null });
+    if (choice === "cancel") return false;
+    if (choice === "theirs") {
+      // Back to the saved version; after the pull, the reload shows theirs.
+      for (const { key } of tabs) {
+        useEditors.setState((s) => (s.editors[key] ? { editors: { ...s.editors, [key]: { ...s.editors[key], draft: s.editors[key].saved } } } : s));
+        useDocs.setState((s) => (s.docs[key] ? { docs: { ...s.docs, [key]: { ...s.docs[key], draft: s.docs[key].saved } } } : s));
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Fast-forwards to the upstream. Local changes in the way are stashed,
+   * pulled over and restored (unless `stash` is false). Returns what was
+   * pulled, and a note if local changes had to be set aside ("" if not).
+   */
+  async function pullInto(ws: string, stash: boolean): Promise<{ pulled: string; note: string }> {
+    const count = get().overview?.repo?.status.behind ?? 0;
+    const pulled = count ? `Pulled ${count} commit${count === 1 ? "" : "s"}.` : "Up to date with the remote.";
+    try {
+      await ipc.git.pull(ws);
+      return { pulled, note: "" };
+    } catch (err) {
+      const e = toAppError(err);
+      if (!stash || e.kind !== "gitLocalChanges" || !(await ipc.git.stashPush(ws, "Set aside to pull"))) throw err;
+    }
+    try {
+      await ipc.git.pull(ws);
+    } catch (err) {
+      await ipc.git.stashApply(ws, 0, true); // put the changes back as they were
+      throw err;
+    }
+    const conflicts = await ipc.git.stashApply(ws, 0, true);
+    const note = conflicts
+      ? "Your uncommitted changes conflict with it: resolve the conflicts below. They're also kept in Stashes until you drop them."
+      : "Your uncommitted changes were set aside and put back.";
+    return { pulled, note };
+  }
+
+  /** Pull, with the unsaved-tabs check first. */
+  async function pullFlow(auto: boolean) {
+    if (!auto && !(await guardUnsavedTabs())) return;
+    await op(
+      "pull",
+      async (ws) => {
+        const { pulled, note } = await pullInto(ws, !auto);
+        set({ notice: note ? `${pulled} ${note}` : pulled });
+        showFlash(pulled);
+      },
+      true,
+    );
+  }
+
+  /** What a pull would bring in; only looked up when the branch is behind. */
+  async function loadIncoming(ws: string, overview: GitOverview) {
+    const repo = overview.repo;
+    let incoming: GitIncoming | null = null;
+    if (repo?.status.upstream && repo.status.behind > 0) {
+      try {
+        incoming = (await ipc.git.incoming(ws)) ?? null;
+      } catch {
+        // Only informational: the counts in the top bar still show.
+      }
+    }
+    const prefix = repo?.workspacePrefix ? `${repo.workspacePrefix}/` : "";
+    const incomingPaths = (incoming?.files ?? [])
+      .filter((f) => f.startsWith(prefix))
+      .map((f) => f.slice(prefix.length));
+    set({ incoming, incomingPaths });
+  }
 
   let flashTimer: ReturnType<typeof setTimeout> | undefined;
   const showFlash = (flash: string) => {
@@ -269,6 +389,12 @@ export const useGit = create<GitState>((set, get) => {
     quickCommit: null,
     flash: null,
     identityOpen: false,
+    incoming: null,
+    incomingPaths: [],
+    dismissedIncoming: null,
+    fetchError: null,
+    backgroundFetching: false,
+    pullGuard: null,
 
     refresh: async () => {
       const ws = workspacePath();
@@ -279,6 +405,7 @@ export const useGit = create<GitState>((set, get) => {
         const limit = Math.max(LOG_PAGE, get().log.length);
         const log = overview.repo ? await ipc.git.log(ws, get().allFiles, 0, limit) : [];
         set({ overview, log, logComplete: log.length < limit });
+        await loadIncoming(ws, overview);
         // Keep the diff in sync, or clear it if the file is no longer changed.
         const sel = get().selected;
         if (sel) {
@@ -374,29 +501,62 @@ export const useGit = create<GitState>((set, get) => {
     cancelCommit: () => set({ pendingFindings: null }),
 
     fetch: () => op("fetch", (ws) => ipc.git.fetch(ws)),
-    pull: () =>
-      op("pull", async (ws) => {
-        await ipc.git.pull(ws);
-        set({ notice: "Up to date with the remote." });
-      }, true),
+    pull: () => pullFlow(false),
     push: (remote = null) =>
       op("push", async (ws) => {
         await ipc.git.push(ws, remote);
         set({ notice: "Pushed." });
       }),
-    sync: () =>
-      op(
+    sync: async () => {
+      const st = get().overview?.repo?.status;
+      if (!st?.upstream) return;
+      if (st.behind && !(await guardUnsavedTabs())) return;
+      await op(
         "sync",
         async (ws) => {
-          const st = get().overview?.repo?.status;
-          if (!st?.upstream) return;
           // A pull that can't fast-forward fails with gitDiverged, which offers a merge.
-          if (st.behind) await ipc.git.pull(ws);
+          const { note } = st.behind ? await pullInto(ws, true) : { note: "" };
           if (st.ahead) await ipc.git.push(ws, null);
-          set({ notice: `In sync with ${st.upstream}.` });
+          set({ notice: note ? `In sync with ${st.upstream}. ${note}` : `In sync with ${st.upstream}.` });
+          showFlash(`In sync with ${st.upstream}.`);
         },
         true,
-      ),
+      );
+    },
+
+    autoFetch: async (force = false) => {
+      const ws = workspacePath();
+      const repo = get().overview?.repo;
+      if (!ws || !repo?.remotes.length || useApp.getState().settings?.skipGitAutoFetch) return;
+      if (get().busy || background || (!force && Date.now() - lastAutoFetch < AUTO_FETCH_MIN_GAP_MS)) return;
+      lastAutoFetch = Date.now();
+      set({ backgroundFetching: true });
+      background = ipc.git.fetch(ws, true).then(
+        () => set({ fetchError: null }),
+        (err) => set({ fetchError: toAppError(err).message }),
+      );
+      await background;
+      background = null;
+      set({ backgroundFetching: false });
+      if (workspacePath() !== ws) return;
+      await get().refresh();
+
+      // Auto-pull only when nothing can be lost or needs a decision.
+      const st = get().overview?.repo;
+      const app = useApp.getState();
+      const safe =
+        app.settings?.gitAutoPull &&
+        st?.status.upstream &&
+        st.status.behind > 0 &&
+        st.status.ahead === 0 &&
+        !st.status.merging &&
+        st.status.files.length === 0 &&
+        st.otherStaged === 0 &&
+        !app.tabs.some((t) => isTabDirty(t.key));
+      if (safe && !get().busy) await pullFlow(true);
+    },
+
+    dismissIncoming: () => set({ dismissedIncoming: get().incoming?.commits[0]?.hash ?? null }),
     setUpstream: (upstream) =>
       op("remote", async (ws) => {
         await ipc.git.setUpstream(ws, upstream);
@@ -567,7 +727,9 @@ export const useGit = create<GitState>((set, get) => {
 
     cancel: () => void ipc.git.cancel(),
     dismiss: () => set({ error: null, notice: null }),
-    reset: () =>
+    reset: () => {
+      lastAutoFetch = 0;
+      get().pullGuard?.resolve("cancel");
       set({
         overview: null,
         selected: null,
@@ -583,6 +745,22 @@ export const useGit = create<GitState>((set, get) => {
         publishOpen: false,
         quickCommit: null,
         identityOpen: false,
-      }),
+        incoming: null,
+        incomingPaths: [],
+        dismissedIncoming: null,
+        fetchError: null,
+        pullGuard: null,
+      });
+    },
   };
 });
+
+/**
+ * Runs a Git action started outside Source control (top bar, banner,
+ * command palette). If it fails, opens Source control, where the error
+ * and its follow-up (merge, stash) are shown.
+ */
+export async function runGitFromAnywhere(action: () => Promise<void>) {
+  await action();
+  if (useGit.getState().error) useApp.getState().openGit();
+}

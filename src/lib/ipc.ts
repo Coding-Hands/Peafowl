@@ -6,6 +6,7 @@ import type {
   ImportResult,
   OpenedSpec,
   GitCommit,
+  GitIncoming,
   GitOverview,
   Auth,
   TokenStatus,
@@ -196,7 +197,10 @@ export const ipc = {
     setSshPassphrase: (keyPath: string, passphrase: string) =>
       invoke<Settings>("git_set_ssh_passphrase", { keyPath, passphrase }),
     removeSshPassphrase: (keyPath: string) => invoke<Settings>("git_remove_ssh_passphrase", { keyPath }),
-    fetch: (workspacePath: string) => invoke<void>("git_fetch", { workspacePath }),
+    /** A `background` fetch never opens a credential sign-in window. */
+    fetch: (workspacePath: string, background = false) => invoke<void>("git_fetch", { workspacePath, background }),
+    /** What a pull would bring in, from the last fetch (nothing is downloaded). */
+    incoming: (workspacePath: string) => invoke<GitIncoming>("git_incoming", { workspacePath }),
     pull: (workspacePath: string) => invoke<void>("git_pull", { workspacePath }),
     /** Pushes to the upstream; a branch without one is published to `remote` (or the default remote). */
     push: (workspacePath: string, remote: string | null = null) => invoke<void>("git_push", { workspacePath, remote }),

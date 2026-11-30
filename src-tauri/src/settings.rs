@@ -56,6 +56,11 @@ pub struct Settings {
     pub trusted_workspaces: Vec<String>,
     /// Don't check for updates when the app starts (plan §14.1).
     pub skip_update_checks: bool,
+    /// Don't fetch from Git remotes in the background.
+    pub skip_git_auto_fetch: bool,
+    /// After a background fetch, fast-forward the branch when that can't
+    /// lose anything (no local changes, nothing unpushed, no unsaved tabs).
+    pub git_auto_pull: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -74,6 +79,8 @@ pub struct SettingsPatch {
     pub panel_layout: Option<PanelLayoutPatch>,
     pub selected_environment: Option<EnvironmentSelection>,
     pub skip_update_checks: Option<bool>,
+    pub skip_git_auto_fetch: Option<bool>,
+    pub git_auto_pull: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -128,6 +135,12 @@ impl SettingsStore {
             }
             if let Some(skip) = patch.skip_update_checks {
                 s.skip_update_checks = skip;
+            }
+            if let Some(skip) = patch.skip_git_auto_fetch {
+                s.skip_git_auto_fetch = skip;
+            }
+            if let Some(on) = patch.git_auto_pull {
+                s.git_auto_pull = on;
             }
             if let Some(sel) = patch.selected_environment {
                 match sel.environment_path {
@@ -274,11 +287,15 @@ mod tests {
                     environment_path: Some("environments/Dev.json".into()),
                 }),
                 skip_update_checks: Some(true),
+                skip_git_auto_fetch: Some(true),
+                git_auto_pull: Some(true),
             })
             .unwrap();
         let reloaded = SettingsStore::load(dir.path().join("settings.json")).get();
         assert_eq!(reloaded.theme, Theme::Dark);
         assert!(reloaded.skip_update_checks);
+        assert!(reloaded.skip_git_auto_fetch);
+        assert!(reloaded.git_auto_pull);
         assert_eq!(reloaded.panel_layouts["main"]["sidebar"], 25.0);
         assert_eq!(
             reloaded.selected_environments["/ws"],

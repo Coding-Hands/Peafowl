@@ -16,8 +16,19 @@ notes of the GitHub release, so paste each entry there too.
   recorded as; hover for the name and email, click to change them. A
   warning shows when Git has no name or email yet.
 
+- **Stay up to date from anywhere:** remotes are fetched in the background
+  (on open, on focus and every 5 minutes; never opens a sign-in window). A
+  bar shows new commits on the remote, who made them and what they change,
+  with Pull; the sidebar marks requests that changed. The ↓/↑ counts next
+  to the branch button sync in one click (`Mod+Shift+Y`, or Git: Sync, Pull,
+  Push and Fetch in the palette). Optional auto-pull when nothing can be
+  lost (Settings → Git sync).
+
 ### Changed
 
+- **Safer pulls:** a pull that would change a file open with unsaved edits
+  asks whether to take theirs or keep yours, and uncommitted changes in the
+  way are set aside and put back instead of stopping the pull.
 - **Commit without staging:** with nothing staged, the commit button reads
   "Commit all N files" and stages every listed change before committing.
   Once there is nothing left to commit, it becomes **Sync changes** (pull,

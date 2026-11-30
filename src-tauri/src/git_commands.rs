@@ -8,7 +8,7 @@ use serde::Serialize;
 use tauri::State;
 
 use crate::error::{AppError, AppResult};
-use crate::git::{self, Askpass, Branches, Commit, Git, Identity, Remote, Stash, Status};
+use crate::git::{self, Askpass, Branches, Commit, Git, Identity, Incoming, Remote, Stash, Status};
 use crate::secret_scan::{self, Finding};
 use crate::secrets::{SecretStore, StorageMode};
 use crate::settings::{GitHost, Settings, SettingsStore};
@@ -438,17 +438,19 @@ pub async fn git_fetch(
     git: State<'_, Git>,
     settings: State<'_, SettingsStore>,
     workspace_path: String,
+    background: Option<bool>,
 ) -> AppResult<()> {
+    let background = background.unwrap_or(false);
     let (root, _) = repo_of(&git, &workspace_dir(&workspace_path)?).await?;
     let remotes = git.remotes(&root).await?;
     if remotes.len() <= 1 {
         let ask = remote_askpass(&git, &root, &settings, None).await?;
-        return git.fetch(&root, ask, None).await;
+        return git.fetch(&root, ask, None, background).await;
     }
     let mut first_err = None;
     for remote in &remotes {
         let ask = remote_askpass(&git, &root, &settings, Some(remote)).await?;
-        match git.fetch(&root, ask, Some(remote)).await {
+        match git.fetch(&root, ask, Some(remote), background).await {
             Ok(()) => {}
             Err(AppError::Cancelled) => return Err(AppError::Cancelled),
             Err(e) => {
@@ -460,6 +462,14 @@ pub async fn git_fetch(
         }
     }
     first_err.map_or(Ok(()), Err)
+}
+
+/// The upstream commits a pull would bring in, and the files they change
+/// (repository-relative). Read from the last fetch; nothing is downloaded.
+#[tauri::command]
+pub async fn git_incoming(git: State<'_, Git>, workspace_path: String) -> AppResult<Incoming> {
+    let (root, _) = repo_of(&git, &workspace_dir(&workspace_path)?).await?;
+    git.incoming(&root, 50).await
 }
 
 #[tauri::command]

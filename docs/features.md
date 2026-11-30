@@ -112,8 +112,27 @@ workspace, see the [workspace format](workspace-format.md).
 - Source control tab (top-bar branch button or the palette): changes in this
   workspace (or the whole repository), stage, unstage, discard (new files go
   to the trash), diffs, commit or amend the last commit (until it's pushed),
-  ahead/behind, fetch, pull and push. Initialize a repository, or clone one
+  ahead/behind, fetch, pull and push. With nothing staged, Commit commits
+  every listed change; with nothing to commit, the same button syncs (pull,
+  then push) or publishes the branch. Initialize a repository, or clone one
   from the welcome screen.
+- Staying up to date without opening Source control:
+  - Remotes are fetched in the background when a workspace opens, when the
+    window regains focus (at most every 2 minutes) and every 5 minutes. These
+    fetches never open a sign-in window; if one fails, the branch button
+    shows a warning icon with the reason. Turn it off in Settings.
+  - When the branch is behind, a bar under the top bar says how many commits
+    arrived, from whom and how many requests they change ("What's new" lists
+    them), with Pull. Requests and folders with incoming changes are marked
+    in the sidebar.
+  - The ↓/↑ counts next to the branch button sync in one click, as does
+    `Mod+Shift+Y` or Git: Sync in the palette (also Git: Pull, Push, Fetch).
+    If something needs a decision, such as a merge, Source control opens.
+  - A pull that would change files open with unsaved edits asks first: take
+    theirs (drop your edits) or keep yours. Uncommitted changes in the way
+    are set aside, pulled over and put back.
+  - Optionally (Settings), new commits are pulled automatically, but only
+    when nothing can be lost: no uncommitted, unpushed or unsaved changes.
 - Save and commit (`Mod+Shift+S` or the palette): saves the open request,
   collection, folder, environment or workspace settings, then offers to
   commit just the files that save changed, with a suggested message. Files

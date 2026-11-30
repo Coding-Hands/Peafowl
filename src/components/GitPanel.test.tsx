@@ -10,6 +10,7 @@ const gitMock = vi.hoisted(() => ({
   unstage: vi.fn(),
   commit: vi.fn(),
   pull: vi.fn(),
+  incoming: vi.fn(),
   push: vi.fn(),
   fetch: vi.fn(),
   addRemote: vi.fn(),
@@ -58,6 +59,8 @@ const { SettingsDialog } = await import("./SettingsDialog");
 const { useApp } = await import("../store/app");
 const { useGit } = await import("../store/git");
 const { confirmDialog } = await import("../lib/ipc");
+const { useEditors } = await import("../store/editors");
+const { IncomingBanner, PullGuardDialog } = await import("./GitQuickDialogs");
 
 const branch = (name: string, upstream: string | null = null) => ({ name, upstream, ahead: 0, behind: 0, gone: false });
 
@@ -93,7 +96,7 @@ beforeEach(() => {
   useGit.getState().reset();
   useApp.setState({
     workspace: { id: "w", name: "W", description: null, path: "/repo/ws", collections: [], environments: [], warnings: [] },
-    settings: { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], sshKeys: [], trustedWorkspaces: [], skipUpdateChecks: true },
+    settings: { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], sshKeys: [], trustedWorkspaces: [], skipUpdateChecks: true, skipGitAutoFetch: true, gitAutoPull: false },
     // Operations that change files re-read the workspace; keep the test workspace.
     refreshFromDisk: async () => {},
   });
@@ -453,5 +456,119 @@ describe("GitPanel", () => {
       render(<GitPanel />);
     });
     expect(screen.getByText("Git isn't installed")).toBeInTheDocument();
+  });
+});
+
+describe("Pulling from anywhere", () => {
+  /** A clean branch 2 commits behind origin/main, which changed a.request.json. */
+  const behind = () => {
+    const o = overview([]);
+    o.repo!.status = { ...o.repo!.status, ahead: 0, behind: 2 };
+    gitMock.overview.mockResolvedValue(o);
+    gitMock.incoming.mockResolvedValue({
+      commits: [
+        { hash: "b".repeat(40), short: "bbbbbbb", author: "Bob", date: "2026-11-30T10:00:00Z", subject: "Add auth" },
+        { hash: "a".repeat(40), short: "aaaaaaa", author: "Ann", date: "2026-11-30T09:00:00Z", subject: "Fix URL" },
+      ],
+      files: ["ws/collections/A/a.request.json", "other/outside.json"],
+    });
+  };
+
+  it("shows new commits in a bar and pulls from it", async () => {
+    behind();
+    gitMock.pull.mockResolvedValue(undefined);
+    await act(async () => {
+      await useGit.getState().refresh();
+    });
+    expect(useGit.getState().incomingPaths).toEqual(["collections/A/a.request.json"]);
+    render(<IncomingBanner />);
+    const bar = screen.getByRole("region", { name: "New commits" });
+    expect(bar).toHaveTextContent("2 new commits on origin/main from Bob and Ann, changing 1 request.");
+    await act(async () => {
+      fireEvent.click(within(bar).getByRole("button", { name: "Pull" }));
+    });
+    expect(gitMock.pull).toHaveBeenCalledWith("/repo/ws");
+    expect(useGit.getState().flash).toBe("Pulled 2 commits.");
+  });
+
+  it("sets local changes aside to pull, then puts them back", async () => {
+    behind();
+    gitMock.pull.mockRejectedValueOnce({ kind: "gitLocalChanges", message: "would be overwritten" }).mockResolvedValueOnce(undefined);
+    gitMock.stashPush.mockResolvedValue(true);
+    gitMock.stashApply.mockResolvedValue(false);
+    await act(async () => {
+      await useGit.getState().refresh();
+      await useGit.getState().pull();
+    });
+    expect(gitMock.stashPush).toHaveBeenCalledWith("/repo/ws", "Set aside to pull");
+    expect(gitMock.pull).toHaveBeenCalledTimes(2);
+    expect(gitMock.stashApply).toHaveBeenCalledWith("/repo/ws", 0, true);
+    expect(useGit.getState().notice).toBe("Pulled 2 commits. Your uncommitted changes were set aside and put back.");
+  });
+
+  it("asks before a pull replaces unsaved edits, and can drop them", async () => {
+    behind();
+    gitMock.pull.mockResolvedValue(undefined);
+    const key = "collections/A/a.request.json";
+    const saved = { name: "A" };
+    useApp.setState({ tabs: [{ key, kind: "request", path: key }], activeTab: key });
+    useEditors.setState({
+      editors: { [key]: { filePath: key, status: "ready", saved, draft: { name: "A (mine)" } } as never },
+    });
+    await act(async () => {
+      await useGit.getState().refresh();
+    });
+    render(<PullGuardDialog />);
+    let pulling: Promise<void> = Promise.resolve();
+    await act(async () => {
+      pulling = useGit.getState().pull();
+    });
+    const dialog = screen.getByRole("dialog", { name: "Unsaved edits would be overwritten" });
+    expect(within(dialog).getByText(key)).toBeInTheDocument();
+    expect(gitMock.pull).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Pull, take theirs" }));
+      await pulling;
+    });
+    expect(useEditors.getState().editors[key].draft).toBe(saved);
+    expect(gitMock.pull).toHaveBeenCalled();
+  });
+
+  it("fetches in the background and auto-pulls only when turned on", async () => {
+    behind();
+    gitMock.fetch.mockResolvedValue(undefined);
+    gitMock.pull.mockResolvedValue(undefined);
+    const settings = useApp.getState().settings!;
+    await act(async () => {
+      await useGit.getState().refresh();
+      await useGit.getState().autoFetch(true);
+    });
+    expect(gitMock.fetch).not.toHaveBeenCalled(); // turned off in these tests
+
+    useApp.setState({ settings: { ...settings, skipGitAutoFetch: false } });
+    await act(async () => {
+      await useGit.getState().autoFetch(true);
+    });
+    expect(gitMock.fetch).toHaveBeenCalledWith("/repo/ws", true);
+    expect(gitMock.pull).not.toHaveBeenCalled();
+    expect(useGit.getState().busy).toBeNull();
+
+    useApp.setState({ settings: { ...settings, skipGitAutoFetch: false, gitAutoPull: true } });
+    await act(async () => {
+      await useGit.getState().autoFetch(true);
+    });
+    expect(gitMock.pull).toHaveBeenCalledWith("/repo/ws");
+  });
+
+  it("keeps quiet when a background fetch fails", async () => {
+    behind();
+    gitMock.fetch.mockRejectedValue({ kind: "git", message: "Authentication failed" });
+    useApp.setState({ settings: { ...useApp.getState().settings!, skipGitAutoFetch: false } });
+    await act(async () => {
+      await useGit.getState().refresh();
+      await useGit.getState().autoFetch(true);
+    });
+    expect(useGit.getState().fetchError).toBe("Authentication failed");
+    expect(useGit.getState().error).toBeNull();
   });
 });

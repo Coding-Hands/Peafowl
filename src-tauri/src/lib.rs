@@ -1164,6 +1164,7 @@ pub fn run() {
             git_commands::git_switch,
             git_commands::git_fetch,
             git_commands::git_pull,
+            git_commands::git_incoming,
             git_commands::git_push,
             git_commands::git_add_remote,
             git_commands::git_update_remote,

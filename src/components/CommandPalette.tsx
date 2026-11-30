@@ -1,7 +1,11 @@
 import { Command } from "cmdk";
 import { useMemo, type ReactNode } from "react";
 import {
+  ArrowDown,
+  ArrowDownUp,
+  ArrowUp,
   Cloud,
+  CloudDownload,
   Code2,
   FileDown,
   FileUp,
@@ -27,7 +31,7 @@ import {
   X,
 } from "lucide-react";
 import { selectEnvironments, selectRecent, selectTrusted, selectedEnvironment, useApp } from "../store/app";
-import { useGit } from "../store/git";
+import { runGitFromAnywhere, useGit } from "../store/git";
 import type { TreeNode } from "../lib/types";
 import { methodClass, methodLabel, shortcutLabel } from "../lib/utils";
 
@@ -237,6 +241,40 @@ export function CommandPalette() {
                 })}
               >
                 Git: Manage remotes…
+              </Item>
+              <Item
+                icon={<ArrowDownUp className="size-4" />}
+                value="git sync pull push remote changes"
+                hint={shortcutLabel("Mod+Shift+Y")}
+                onSelect={run(() => runGitFromAnywhere(() => useGit.getState().sync()))}
+              >
+                Git: Sync (pull, then push)
+              </Item>
+              <Item icon={<ArrowDown className="size-4" />} onSelect={run(() => runGitFromAnywhere(() => useGit.getState().pull()))}>
+                Git: Pull
+              </Item>
+              <Item
+                icon={<ArrowUp className="size-4" />}
+                value="git push publish branch"
+                onSelect={run(() => {
+                  const repo = useGit.getState().overview?.repo;
+                  if (repo && !repo.status.upstream && repo.remotes.length > 1) {
+                    // Which remote to publish to is asked in Source control.
+                    actions.openGit();
+                    useGit.getState().setPublishOpen(true);
+                    return;
+                  }
+                  return runGitFromAnywhere(() => useGit.getState().push());
+                })}
+              >
+                Git: Push
+              </Item>
+              <Item
+                icon={<CloudDownload className="size-4" />}
+                value="git fetch check remote for changes"
+                onSelect={run(() => runGitFromAnywhere(() => useGit.getState().fetch()))}
+              >
+                Git: Fetch
               </Item>
             </>
           )}

@@ -1,5 +1,6 @@
 import { useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import {
+  ArrowDown,
   Check,
   ChevronDown,
   ChevronRight,
@@ -15,6 +16,7 @@ import {
 import { selectedEnvironment, selectEnvironments, selectWarnings, useApp } from "../store/app";
 import { docKey } from "../store/docs";
 import { useEditors } from "../store/editors";
+import { useGit } from "../store/git";
 import type { EnvSummary, ExampleSummary, RequestExample, TreeNode } from "../lib/types";
 import { statusTone } from "../lib/http";
 import { cn, methodClass, methodLabel } from "../lib/utils";
@@ -340,6 +342,10 @@ function TreeItem({
   const isContainer = node.kind !== "request";
   const examples = useExamples(node);
   const expandable = isContainer || examples.length > 0;
+  // Changed on the remote but not pulled yet (a container: anything inside it).
+  const incoming = useGit((s) =>
+    isContainer ? s.incomingPaths.some((p) => p.startsWith(`${node.path}/`)) : s.incomingPaths.includes(node.path),
+  );
 
   return (
     <div role="none">
@@ -381,6 +387,14 @@ function TreeItem({
             </span>
           )}
           <span className="truncate">{node.name}</span>
+          {incoming && (
+            <span
+              className="ml-auto shrink-0 text-info"
+              title={isContainer ? "Has changes on the remote that you haven't pulled" : "Changed on the remote: pull to get the new version"}
+            >
+              <ArrowDown className="size-3" aria-label="Changed on the remote" />
+            </span>
+          )}
         </button>
         {!isContainer && examples.length > 0 && (
           // A click on the request opens it, so its examples expand from here.

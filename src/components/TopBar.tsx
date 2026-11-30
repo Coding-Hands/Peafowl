@@ -1,7 +1,22 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Check, ChevronDown, FolderOpen, GitBranch, RefreshCw, Search, Settings, SlidersHorizontal, UserRound } from "lucide-react";
-import { useGit } from "../store/git";
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  CloudOff,
+  FolderOpen,
+  GitBranch,
+  Loader2,
+  RefreshCw,
+  Search,
+  Settings,
+  SlidersHorizontal,
+  UserRound,
+} from "lucide-react";
+import type { RepoInfo } from "../lib/types";
+import { AUTO_FETCH_INTERVAL_MS, runGitFromAnywhere, useGit } from "../store/git";
 import { selectRecent, selectedEnvironment, selectEnvironments, useApp } from "../store/app";
 import { cn, isMac, shortcutLabel } from "../lib/utils";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
@@ -213,18 +228,24 @@ function GitButton() {
   const openGit = useApp((s) => s.openGit);
   const overview = useGit((s) => s.overview);
   const flash = useGit((s) => s.flash);
+  const fetchError = useGit((s) => s.fetchError);
 
   useEffect(() => {
     useGit.getState().reset();
   }, [workspacePath]);
   useEffect(() => {
-    const timer = setTimeout(() => void useGit.getState().refresh(), 300);
+    // Read the local state first, then check the remote for new commits.
+    const timer = setTimeout(() => void useGit.getState().refresh().then(() => useGit.getState().autoFetch()), 300);
     return () => clearTimeout(timer);
   }, [workspacePath, contextVersion]);
   useEffect(() => {
-    const onFocus = () => void useGit.getState().refresh();
+    const onFocus = () => void useGit.getState().refresh().then(() => useGit.getState().autoFetch());
     window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
+    const interval = setInterval(() => void useGit.getState().autoFetch(true), AUTO_FETCH_INTERVAL_MS);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      clearInterval(interval);
+    };
   }, []);
 
   const repo = overview?.repo;
@@ -240,7 +261,7 @@ function GitButton() {
         type="button"
         onClick={openGit}
         title="Source control"
-        className="flex h-8 max-w-56 items-center gap-1.5 rounded-md px-2 text-ok hover:bg-hover"
+        className="flex h-8 max-w-64 items-center gap-1.5 rounded-md px-2 text-ok hover:bg-hover"
       >
         <Check className="size-3.5 shrink-0" />
         <span role="status" className="truncate">
@@ -251,23 +272,68 @@ function GitButton() {
   }
 
   return (
+    <div className="flex items-center">
+      <button
+        type="button"
+        onClick={openGit}
+        title={fetchError ? `Source control\nCouldn't check the remote for changes: ${fetchError}` : "Source control"}
+        className="flex h-8 max-w-56 items-center gap-1.5 rounded-md px-2 text-muted hover:bg-hover hover:text-fg"
+      >
+        <GitBranch className="size-3.5 shrink-0" />
+        <span className="truncate">{label}</span>
+        {fetchError && <CloudOff className="size-3.5 shrink-0 text-warn" aria-label="Couldn't check the remote" />}
+        {changes > 0 && (
+          <span className="shrink-0 rounded bg-accent px-1 text-[10px] font-semibold text-accent-fg" aria-label={`${changes} changed files`}>
+            {changes}
+          </span>
+        )}
+      </button>
+      {repo && <SyncCounts repo={repo} />}
+    </div>
+  );
+}
+
+/**
+ * The branch's commits to pull (↓) and push (↑), as one button that syncs
+ * them. Arrows, not a circular icon: Reload workspace already has that.
+ */
+function SyncCounts({ repo }: { repo: RepoInfo }) {
+  const busy = useGit((s) => s.busy);
+  const st = repo.status;
+  if (!st.upstream || (st.ahead === 0 && st.behind === 0)) return null;
+  const working = busy === "sync" || busy === "pull" || busy === "push";
+  const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
+  const what = [st.behind ? `pull ${commits(st.behind)}` : "", st.ahead ? `push ${commits(st.ahead)}` : ""].filter(Boolean).join(" and ");
+  const label = `${what.charAt(0).toUpperCase()}${what.slice(1)} (${st.upstream})`;
+  return (
     <button
       type="button"
-      onClick={openGit}
-      title="Source control"
-      className="flex h-8 max-w-56 items-center gap-1.5 rounded-md px-2 text-muted hover:bg-hover hover:text-fg"
-    >
-      <GitBranch className="size-3.5 shrink-0" />
-      <span className="truncate">{label}</span>
-      {repo && (repo.status.ahead > 0 || repo.status.behind > 0) && (
-        <span className="shrink-0 text-xs">
-          ↑{repo.status.ahead} ↓{repo.status.behind}
-        </span>
+      onClick={() => void runGitFromAnywhere(() => useGit.getState().sync())}
+      disabled={busy !== null}
+      aria-label={label}
+      title={`${label} · ${shortcutLabel("Mod+Shift+Y")}`}
+      className={cn(
+        "flex h-8 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs hover:bg-hover hover:text-fg disabled:opacity-60",
+        st.behind > 0 ? "text-info" : "text-muted",
       )}
-      {changes > 0 && (
-        <span className="shrink-0 rounded bg-accent px-1 text-[10px] font-semibold text-accent-fg" aria-label={`${changes} changed files`}>
-          {changes}
-        </span>
+    >
+      {working ? (
+        <Loader2 className="size-3.5 animate-spin" />
+      ) : (
+        <>
+          {st.behind > 0 && (
+            <span className="inline-flex items-center">
+              <ArrowDown className="size-3" />
+              {st.behind}
+            </span>
+          )}
+          {st.ahead > 0 && (
+            <span className="inline-flex items-center">
+              <ArrowUp className="size-3" />
+              {st.ahead}
+            </span>
+          )}
+        </>
       )}
     </button>
   );

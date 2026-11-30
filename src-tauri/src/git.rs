@@ -79,6 +79,8 @@ struct RunOpts {
     askpass: Option<Askpass>,
     /// Exit codes other than 0 that are not errors.
     ok_codes: &'static [i32],
+    /// Nobody asked for this run: never open a credential manager's sign-in window.
+    background: bool,
 }
 
 impl Git {
@@ -156,6 +158,11 @@ impl Git {
                 }
             }
             None => {}
+        }
+        if opts.background {
+            // Git Credential Manager would otherwise open a sign-in window.
+            cmd.args(["-c", "credential.interactive=false"])
+                .env("GCM_INTERACTIVE", "never");
         }
         cmd.args(args);
 
@@ -443,12 +450,7 @@ impl Git {
     ) -> AppResult<Vec<Commit>> {
         let n = format!("-{limit}");
         let skip = format!("--skip={skip}");
-        let mut args = vec![
-            "log",
-            &n,
-            &skip,
-            "--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1e",
-        ];
+        let mut args = vec!["log", &n, &skip, LOG_FORMAT];
         if let Some(p) = pathspec {
             args.extend(["--", p]);
         }
@@ -465,20 +467,7 @@ impl Git {
         if out.code != 0 {
             return Ok(vec![]); // no commits yet
         }
-        Ok(out
-            .text()
-            .split('\x1e')
-            .filter_map(|rec| {
-                let f: Vec<&str> = rec.trim_matches(['\n', '\r']).split('\x1f').collect();
-                (f.len() == 5).then(|| Commit {
-                    hash: f[0].into(),
-                    short: f[1].into(),
-                    author: f[2].into(),
-                    date: f[3].into(),
-                    subject: f[4].into(),
-                })
-            })
-            .collect())
+        Ok(parse_log(&out.text()))
     }
 
     /// The full message of the last commit ("" before the first commit).
@@ -728,23 +717,68 @@ impl Git {
         RunOpts {
             network: true,
             askpass,
-            ok_codes: &[],
+            ..Default::default()
         }
     }
 
     /// Fetches one remote, or Git's default (the upstream's remote, else origin).
+    /// A `background` fetch never opens a credential sign-in window.
     pub async fn fetch(
         &self,
         root: &Path,
         askpass: Option<Askpass>,
         remote: Option<&str>,
+        background: bool,
     ) -> AppResult<()> {
         let mut args = vec!["fetch", "--prune"];
         if let Some(r) = remote {
             validate_remote_name(r)?;
             args.push(r);
         }
-        self.run(root, &args, Self::net(askpass)).await.map(|_| ())
+        let opts = RunOpts {
+            background,
+            ..Self::net(askpass)
+        };
+        self.run(root, &args, opts).await.map(|_| ())
+    }
+
+    /// What a pull would bring in: the upstream's commits that HEAD doesn't
+    /// have (newest first, at most `limit`) and the files they change.
+    /// Empty without an upstream.
+    pub async fn incoming(&self, root: &Path, limit: usize) -> AppResult<Incoming> {
+        let n = format!("-{limit}");
+        let out = self
+            .run(
+                root,
+                &["log", &n, LOG_FORMAT, "HEAD..@{u}"],
+                RunOpts {
+                    ok_codes: &[128],
+                    ..Default::default()
+                },
+            )
+            .await?;
+        if out.code != 0 {
+            return Ok(Incoming::default()); // no upstream (or no commits yet)
+        }
+        let commits = parse_log(&out.text());
+        if commits.is_empty() {
+            return Ok(Incoming::default());
+        }
+        // Three dots: what changed upstream since the branches split, which
+        // is what a pull (fast-forward or merge) brings in.
+        let names = self
+            .local(
+                root,
+                &["diff", "--name-only", "-z", "--no-renames", "HEAD...@{u}"],
+            )
+            .await?;
+        let files = names
+            .stdout
+            .split(|b| *b == 0)
+            .filter(|p| !p.is_empty())
+            .map(|p| String::from_utf8_lossy(p).into_owned())
+            .collect();
+        Ok(Incoming { commits, files })
     }
 
     /// Fast-forward-only pull. Diverged branches return `GitDiverged`.
@@ -994,6 +1028,25 @@ fn validate_branch_name(name: &str) -> AppResult<()> {
         )));
     }
     Ok(())
+}
+
+/// Commits as `parse_log` reads them.
+const LOG_FORMAT: &str = "--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1e";
+
+/// Parses `log` output in `LOG_FORMAT`.
+fn parse_log(text: &str) -> Vec<Commit> {
+    text.split('\x1e')
+        .filter_map(|rec| {
+            let f: Vec<&str> = rec.trim_matches(['\n', '\r']).split('\x1f').collect();
+            (f.len() == 5).then(|| Commit {
+                hash: f[0].into(),
+                short: f[1].into(),
+                author: f[2].into(),
+                date: f[3].into(),
+                subject: f[4].into(),
+            })
+        })
+        .collect()
 }
 
 pub fn validate_remote_name(name: &str) -> AppResult<()> {
@@ -1266,6 +1319,15 @@ pub fn parse_status(raw: &[u8]) -> Status {
         }
     }
     s
+}
+
+/// What a pull would bring in (see `Git::incoming`).
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Incoming {
+    pub commits: Vec<Commit>,
+    /// Repository-relative paths the incoming commits change.
+    pub files: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -1610,6 +1672,16 @@ u UU N... 100644 100644 100644 100644 a b c conflict.json\0\
         ));
         let st = g.status(&bob, None).await.unwrap();
         assert_eq!((st.ahead, st.behind), (1, 1));
+        // The pull fetched Alice's commit: it's what a pull would bring in.
+        let incoming = g.incoming(&bob, 50).await.unwrap();
+        let subjects: Vec<&str> = incoming
+            .commits
+            .iter()
+            .map(|c| c.subject.as_str())
+            .collect();
+        assert_eq!(subjects, ["alice"]);
+        assert_eq!(incoming.files, ["x.json"]);
+        assert_eq!(g.incoming(&alice, 50).await.unwrap(), Incoming::default());
 
         // Explicit merge stops with a conflict, which can be aborted.
         assert!(g.merge_upstream(&bob).await.unwrap());
@@ -1631,7 +1703,7 @@ u UU N... 100644 100644 100644 100644 a b c conflict.json\0\
         g.stage(&alice, &["y.json".into()]).await.unwrap();
         g.commit(&alice, "y").await.unwrap();
         g.push(&alice, None, None).await.unwrap();
-        g.fetch(&carol, None, None).await.unwrap();
+        g.fetch(&carol, None, None, false).await.unwrap();
         assert_eq!(g.status(&carol, None).await.unwrap().behind, 1);
         g.pull(&carol, None).await.unwrap();
         assert!(carol.join("y.json").exists());
@@ -1765,7 +1837,9 @@ u UU N... 100644 100644 100644 100644 a b c conflict.json\0\
         g.local(&root, &["push", "main-remote", "HEAD"])
             .await
             .unwrap();
-        g.fetch(&root, None, Some("main-remote")).await.unwrap();
+        g.fetch(&root, None, Some("main-remote"), false)
+            .await
+            .unwrap();
         g.set_upstream(&root, "main-remote/main").await.unwrap();
         assert_eq!(
             g.status(&root, None).await.unwrap().upstream.as_deref(),

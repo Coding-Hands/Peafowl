@@ -4,7 +4,8 @@ import { FolderOpen, Monitor, Moon, Sun, Trash2 } from "lucide-react";
 import { selectGitHosts, selectSshKeys, useApp } from "../store/app";
 import { ipc, pickFile, toAppError } from "../lib/ipc";
 import { releaseStageLabel } from "../lib/release";
-import type { Theme } from "../lib/types";
+import type { SettingsPatch, Theme } from "../lib/types";
+import { useGit } from "../store/git";
 import { cn } from "../lib/utils";
 import { Button, IconButton, Modal } from "./ui";
 
@@ -44,6 +45,7 @@ export function SettingsDialog() {
           ))}
         </div>
       </fieldset>
+      <GitSync />
       <GitTokens />
       <SshKeys />
       <Updates />
@@ -153,6 +155,49 @@ function CrashReports() {
           Report an issue
         </Button>
       </div>
+    </section>
+  );
+}
+
+/** Background fetch and auto-pull. */
+function GitSync() {
+  const autoFetch = useApp((s) => !(s.settings?.skipGitAutoFetch ?? false));
+  const autoPull = useApp((s) => s.settings?.gitAutoPull ?? false);
+  const showError = useApp((s) => s.showError);
+  const save = async (patch: SettingsPatch) => {
+    try {
+      useApp.setState({ settings: await ipc.updateSettings(patch) });
+      if (patch.skipGitAutoFetch === false) void useGit.getState().autoFetch(true);
+    } catch (err) {
+      showError(toAppError(err));
+    }
+  };
+  return (
+    <section aria-label="Git sync" className="mt-5">
+      <h3 className="mb-1 font-medium">Git sync</h3>
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={autoFetch}
+          onChange={(e) => void save({ skipGitAutoFetch: !e.target.checked })}
+          className="accent-[var(--accent)]"
+        />
+        Check remotes for new commits in the background
+      </label>
+      <label className={cn("mt-1 flex items-center gap-2", !autoFetch && "opacity-60")}>
+        <input
+          type="checkbox"
+          checked={autoPull && autoFetch}
+          disabled={!autoFetch}
+          onChange={(e) => void save({ gitAutoPull: e.target.checked })}
+          className="accent-[var(--accent)]"
+        />
+        Pull new commits automatically when nothing can be lost
+      </label>
+      <p className="mt-1 text-xs text-muted">
+        Checks when a workspace opens, when the window regains focus and every 5 minutes. Pulling automatically only
+        happens when you have no uncommitted or unpushed changes and no unsaved tabs.
+      </p>
     </section>
   );
 }

@@ -66,7 +66,7 @@ beforeEach(() => {
   useRunner.getState().reset();
   useApp.setState({
     workspace: { id: "w", name: "W", description: null, path: "/ws", collections: [collection], environments: [], warnings: [] },
-    settings: { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], sshKeys: [], trustedWorkspaces: ["/ws"], skipUpdateChecks: true },
+    settings: { theme: "system", recentWorkspaces: [], panelLayouts: {}, selectedEnvironments: {}, gitHosts: [], sshKeys: [], trustedWorkspaces: ["/ws"], skipUpdateChecks: true, skipGitAutoFetch: true, gitAutoPull: false },
     tabs: [TAB],
     activeTab: TAB.key,
   });
@@ -142,7 +142,7 @@ describe("RunnerPanel", () => {
   });
 
   it("uses one iteration per data row and warns when scripts can't run", async () => {
-    useApp.setState((s) => ({ settings: { ...s.settings!, trustedWorkspaces: [], skipUpdateChecks: true } }));
+    useApp.setState((s) => ({ settings: { ...s.settings!, trustedWorkspaces: [], skipUpdateChecks: true, skipGitAutoFetch: true, gitAutoPull: false } }));
     runnerMock.openDataFile.mockResolvedValue({ fileName: "users.csv", columns: ["user"], rows: [{ user: "ann" }, { user: "bob" }] });
     runnerMock.run.mockResolvedValue({ runId: "x", containerPath: "", iterations: 2, requests: [], results: [], cancelled: false, stoppedOnFailure: false, startedAt: 0, durationMs: 0, scriptsTrusted: false });
     useApp.getState().openRunner("collections/Shop");
@@ -182,7 +182,7 @@ describe("ScriptsSection", () => {
   it("shows the trust banner only for untrusted workspaces with scripts", () => {
     const { rerender } = render(<ScriptsSection scripts={{ preRequest: "x()", postResponse: "" }} onChange={() => {}} />);
     expect(screen.queryByText(/don't run until you trust it/)).toBeNull();
-    act(() => useApp.setState((s) => ({ settings: { ...s.settings!, trustedWorkspaces: [], skipUpdateChecks: true } })));
+    act(() => useApp.setState((s) => ({ settings: { ...s.settings!, trustedWorkspaces: [], skipUpdateChecks: true, skipGitAutoFetch: true, gitAutoPull: false } })));
     rerender(<ScriptsSection scripts={{ preRequest: "x()", postResponse: "" }} onChange={() => {}} />);
     expect(screen.getByText(/don't run until you trust it/)).toBeTruthy();
   });

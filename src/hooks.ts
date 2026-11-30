@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { confirmDiscardAll, useApp } from "./store/app";
-import { useGit } from "./store/git";
+import { runGitFromAnywhere, useGit } from "./store/git";
 import { resolveTheme } from "./lib/utils";
 
 const DARK_QUERY = "(prefers-color-scheme: dark)";
@@ -35,6 +35,7 @@ function modalOpen(): boolean {
  *   Mod+N      new request         Mod+W  close tab
  *   Mod+Enter  send request        Mod+S  save request
  *   Mod+Shift+S  save and commit
+ *   Mod+Shift+Y  sync with the remote (pull, then push)
  */
 export function useGlobalShortcuts() {
   useEffect(() => {
@@ -44,9 +45,11 @@ export function useGlobalShortcuts() {
       const key = e.key.toLowerCase();
 
       if (e.shiftKey) {
-        if (key !== "s") return;
+        if (key !== "s" && key !== "y") return;
         e.preventDefault();
-        if (!s.paletteOpen && !modalOpen()) void useGit.getState().saveAndCommit();
+        if (s.paletteOpen || modalOpen() || !s.workspace) return;
+        if (key === "s") void useGit.getState().saveAndCommit();
+        else void runGitFromAnywhere(() => useGit.getState().sync());
         return;
       }
 

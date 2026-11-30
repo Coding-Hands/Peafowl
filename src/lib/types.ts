@@ -26,6 +26,10 @@ export interface Settings {
   trustedWorkspaces: string[];
   /** Don't check for updates at startup. */
   skipUpdateChecks: boolean;
+  /** Don't fetch from Git remotes in the background. */
+  skipGitAutoFetch: boolean;
+  /** After a background fetch, fast-forward when nothing can be lost. */
+  gitAutoPull: boolean;
 }
 
 export type UpdateCheck =
@@ -118,6 +122,14 @@ export interface GitCommit {
   subject: string;
 }
 
+/** What a pull would bring in (from the last fetch). */
+export interface GitIncoming {
+  /** Newest first, at most 50. */
+  commits: GitCommit[];
+  /** Repository-relative paths the commits change. */
+  files: string[];
+}
+
 export interface SecretFinding {
   path: string;
   line: number | null;
@@ -134,6 +146,8 @@ export interface SettingsPatch {
   panelLayout?: { groupId: string; layout: PanelLayout };
   selectedEnvironment?: { workspacePath: string; environmentPath: string | null };
   skipUpdateChecks?: boolean;
+  skipGitAutoFetch?: boolean;
+  gitAutoPull?: boolean;
 }
 
 export type NodeKind = "collection" | "folder" | "request";
