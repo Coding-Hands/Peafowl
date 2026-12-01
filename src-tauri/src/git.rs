@@ -1460,6 +1460,11 @@ pub fn normalize_key_path(path: &str) -> String {
     if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b'/' {
         p = format!("{}:/{}", b[1] as char, &p[3..]);
     }
+    // Drive letters are case-insensitive: "C:/…" and "/c/…" are the same key.
+    if p.len() >= 2 && p.as_bytes()[0].is_ascii_uppercase() && p.as_bytes()[1] == b':' {
+        let drive = p.as_bytes()[0].to_ascii_lowercase() as char;
+        p.replace_range(0..1, drive.encode_utf8(&mut [0; 4]));
+    }
     while p.contains("//") {
         p = p.replace("//", "/");
     }
@@ -1999,7 +2004,6 @@ u UU N... 100644 100644 100644 100644 a b c conflict.json\0\
         assert_eq!(
             normalize_key_path("/c/Users/Me/.ssh/id_ed25519"),
             normalize_key_path("C:\\Users\\Me\\.ssh\\id_ed25519")
-                .replace("c:", if cfg!(windows) { "c:" } else { "C:" })
         );
         assert_eq!(
             normalize_key_path("/home/me//.ssh/id_rsa"),
