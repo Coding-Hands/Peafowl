@@ -116,6 +116,20 @@ workspace, see the [workspace format](workspace-format.md).
   every listed change; with nothing to commit, the same button syncs (pull,
   then push) or publishes the branch. Initialize a repository, or clone one
   from the welcome screen.
+- Committing from Source control:
+  - A commit message is required; the draft is kept while you switch tabs.
+    A first line over 72 characters gets a hint, but never blocks the commit.
+  - Without a Git name and email, Commit opens the identity dialog instead.
+  - Open tabs with unsaved edits are not part of a commit, so you are asked
+    to save them and commit, commit without them, or cancel.
+  - The arrow next to the Commit button offers **Commit & Push**. The push
+    happens only after the commit succeeds (and after "Commit anyway" if the
+    secret scan stops it). If it fails, for example because the remote has
+    new commits, the commit is kept: use Sync changes. An unpublished branch
+    is published, or you choose the remote when there are several; with no
+    remote, only the commit is made.
+  - Push is disabled when there is nothing to push, and the ↑/↓ counts are
+    hidden when the branch is up to date.
 - Staying up to date without opening Source control:
   - Remotes are fetched in the background when a workspace opens, when the
     window regains focus (at most every 2 minutes) and every 5 minutes. These
@@ -136,7 +150,8 @@ workspace, see the [workspace format](workspace-format.md).
 - Save and commit (`Mod+Shift+S` or the palette): saves the open request,
   collection, folder, environment or workspace settings, then offers to
   commit just the files that save changed, with a suggested message. Files
-  already staged are committed too, and the dialog says how many. The
+  already staged are committed too, and the dialog says how many. **Commit
+  & push** commits and then pushes. The
   secret scan runs as usual; if it finds something, Source control opens
   with the findings.
 - The top bar shows who Git records as the author of your commits, as

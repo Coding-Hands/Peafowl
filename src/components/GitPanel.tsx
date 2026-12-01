@@ -7,6 +7,7 @@ import {
   Cloud,
   CloudUpload,
   Check,
+  ChevronDown,
   Copy,
   ExternalLink,
   GitBranch,
@@ -28,6 +29,7 @@ import { cn, shortcutLabel } from "../lib/utils";
 import { useApp } from "../store/app";
 import { isStaged, isUnstaged, useGit } from "../store/git";
 import { BranchesDialog } from "./BranchesDialog";
+import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { PublishDialog, RemotesDialog } from "./RemotesDialog";
 import { Button, IconButton, Modal } from "./ui";
 
@@ -231,9 +233,11 @@ function Toolbar({ repo }: { repo: RepoInfo }) {
         </select>
       </label>
       {st.upstream ? (
-        <span className="text-xs text-muted" title={`Compared with ${st.upstream}`}>
-          <ArrowUp className="inline size-3" /> {st.ahead} <ArrowDown className="ml-1 inline size-3" /> {st.behind}
-        </span>
+        (st.ahead > 0 || st.behind > 0) && (
+          <span className="text-xs text-muted" title={`Compared with ${st.upstream}`}>
+            <ArrowUp className="inline size-3" /> {st.ahead} <ArrowDown className="ml-1 inline size-3" /> {st.behind}
+          </span>
+        )
       ) : hasRemote ? (
         <>
           <span className="text-xs text-muted">Not published yet</span>
@@ -278,8 +282,14 @@ function Toolbar({ repo }: { repo: RepoInfo }) {
             </Button>
             <Button
               onClick={onPush}
-              disabled={busy !== null || !hasRemote || st.merging}
-              title={st.upstream ? `Upload your commits to ${st.upstream}` : "Publish this branch"}
+              disabled={busy !== null || !hasRemote || st.merging || (!!st.upstream && st.ahead === 0)}
+              title={
+                !st.upstream
+                  ? "Publish this branch"
+                  : st.ahead === 0
+                    ? `Nothing to push: this branch is up to date with ${st.upstream}`
+                    : `Upload your commits to ${st.upstream}`
+              }
             >
               <ArrowUp className="size-3.5" /> Push
             </Button>
@@ -678,6 +688,7 @@ function CommitBox({
   const [amend, setAmend] = useState(false);
   const [needMessage, setNeedMessage] = useState(false);
   const [noChanges, setNoChanges] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const ids = useId();
   const errorId = `${ids}-error`;
   const hintId = `${ids}-hint`;
@@ -716,7 +727,7 @@ function CommitBox({
   const firstLine = message.split("\n")[0].length;
   const showNoChanges = noChanges && !hasWork;
 
-  const submit = async (confirmed = false) => {
+  const submit = async (confirmed = false, then?: "push") => {
     let stageFirst = confirmed || !stageAll ? [] : unstaged;
     if (!confirmed) {
       if (!message.trim()) {
@@ -735,7 +746,8 @@ function CommitBox({
       }
     }
     const text = confirmed ? (pending?.message ?? message) : message;
-    if (await commit(text, confirmed, confirmed ? (pending?.amend ?? amending) : amending, stageFirst)) {
+    const after = confirmed ? pending?.then : then;
+    if (await commit(text, confirmed, confirmed ? (pending?.amend ?? amending) : amending, stageFirst, after)) {
       setAmend(false);
     }
   };
@@ -782,26 +794,51 @@ function CommitBox({
         Publish branch
       </Button>
     ) : (
-      <Button
-        variant="primary"
-        disabled={!hasWork || busy !== null}
-        onClick={() => void submit()}
-        title={
-          hasWork
-            ? `${stageAll ? "Stage all changes and commit" : "Commit"} (${shortcutLabel("Mod+Enter")})`
-            : "There are no changes to commit"
-        }
-      >
-        {busy === "commit" ? <Loader2 className="size-3.5 animate-spin" /> : <GitCommitHorizontal className="size-3.5" />}
-        {amending
-          ? `Amend last commit${stagedCount ? ` (+${files(stagedCount)})` : ""}`
-          : stageAll
-            ? `Commit all ${files(commitCount)}`
-            : stagedCount
-              ? `Commit ${files(commitCount)}`
-              : "Commit"}
-      </Button>
+      <div className="flex">
+        <Button
+          variant="primary"
+          className="flex-1 rounded-r-none"
+          disabled={!hasWork || busy !== null}
+          onClick={() => void submit()}
+          title={
+            hasWork
+              ? `${stageAll ? "Stage all changes and commit" : "Commit"} (${shortcutLabel("Mod+Enter")})`
+              : "There are no changes to commit"
+          }
+        >
+          {busy === "commit" || busy === "push" ? (
+            <Loader2 className="size-3.5 animate-spin" />
+          ) : (
+            <GitCommitHorizontal className="size-3.5" />
+          )}
+          {amending
+            ? `Amend last commit${stagedCount ? ` (+${files(stagedCount)})` : ""}`
+            : stageAll
+              ? `Commit all ${files(commitCount)}`
+              : stagedCount
+                ? `Commit ${files(commitCount)}`
+                : "Commit"}
+        </Button>
+        <Button
+          variant="primary"
+          className="w-8 rounded-l-none border-l border-accent-fg/30 px-0"
+          aria-label="More commit actions"
+          aria-haspopup="menu"
+          aria-expanded={!!menu}
+          disabled={!hasWork || busy !== null}
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setMenu({ x: r.right - 208, y: r.bottom + 2 });
+          }}
+        >
+          <ChevronDown className="size-3.5" />
+        </Button>
+      </div>
     );
+  const menuEntries: MenuEntry[] = [
+    { label: "Commit", shortcut: shortcutLabel("Mod+Enter"), onSelect: () => void submit() },
+    { label: "Commit & Push", onSelect: () => void submit(false, "push") },
+  ];
 
   const toggleAmend = async (on: boolean) => {
     setAmend(on);
@@ -867,6 +904,7 @@ function CommitBox({
         </p>
       )}
       {primary}
+      {menu && <ContextMenu {...menu} entries={menuEntries} label="Commit actions" onClose={() => setMenu(null)} />}
       {hasCommits && !merging && (
         <label
           className={cn("flex items-center gap-1.5 text-xs text-muted", !canAmend && "opacity-60")}

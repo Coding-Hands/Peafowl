@@ -64,6 +64,9 @@ export function QuickCommitDialog() {
           </div>
           <div className="flex justify-end gap-2">
             <Button onClick={cancel}>Not now</Button>
+            <Button disabled={!message.trim()} onClick={() => void confirm(message.trim(), "push")}>
+              Commit &amp; push
+            </Button>
             <Button type="submit" variant="primary" disabled={!message.trim()}>
               <GitCommitHorizontal className="size-3.5" /> Commit
             </Button>

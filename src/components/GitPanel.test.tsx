@@ -60,7 +60,7 @@ const { useApp } = await import("../store/app");
 const { useGit } = await import("../store/git");
 const { confirmDialog } = await import("../lib/ipc");
 const { useEditors } = await import("../store/editors");
-const { IncomingBanner, PullGuardDialog, UnsavedCommitDialog } = await import("./GitQuickDialogs");
+const { IncomingBanner, PullGuardDialog, QuickCommitDialog, UnsavedCommitDialog } = await import("./GitQuickDialogs");
 
 const branch = (name: string, upstream: string | null = null) => ({ name, upstream, ahead: 0, behind: 0, gone: false });
 
@@ -758,5 +758,144 @@ describe("commit area", () => {
       expect(gitMock.commit).not.toHaveBeenCalled();
       expect(messageBox()).toHaveValue("Update");
     });
+  });
+});
+
+describe("commit and push", () => {
+  const change: FileChange = { path: "ws/a.json", origPath: null, index: ".", worktree: "M", untracked: false, conflicted: false };
+  const second = { name: "backup", fetchUrl: "https://example.com/b.git", pushUrl: "https://example.com/b.git" };
+
+  beforeEach(() => {
+    useApp.setState({ tabs: [], activeTab: null });
+    useEditors.setState({ editors: {} });
+  });
+
+  /** Opens Source control with one change, a message typed, and Commit & Push chosen from the menu. */
+  const commitAndPush = async (o: GitOverview) => {
+    gitMock.overview.mockResolvedValue(o);
+    gitMock.stage.mockResolvedValue(undefined);
+    gitMock.push.mockResolvedValue(undefined);
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    fireEvent.change(screen.getByLabelText("Commit message"), { target: { value: "Update a" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "More commit actions" }));
+    });
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("menu", { name: "Commit actions" })).getByRole("menuitem", { name: "Commit & Push" }));
+    });
+  };
+  const publishable = (patch: Partial<RepoInfo>) => {
+    const o = unpublished(patch);
+    o.repo!.status = { ...o.repo!.status, files: [change] };
+    return o;
+  };
+
+  it("commits, then pushes, from the split button menu", async () => {
+    gitMock.commit.mockResolvedValue({ outcome: "committed", short: "abc123" });
+    await commitAndPush(overview([change]));
+    expect(gitMock.commit).toHaveBeenCalledWith("/repo/ws", "Update a", false, false);
+    expect(gitMock.push).toHaveBeenCalledWith("/repo/ws", null);
+    expect(gitMock.commit.mock.invocationCallOrder[0]).toBeLessThan(gitMock.push.mock.invocationCallOrder[0]);
+    expect(gitMock.pull).not.toHaveBeenCalled();
+    expect(useGit.getState().notice).toBe("Committed abc123 and pushed to origin/main.");
+  });
+
+  it("pushes only after Commit anyway when the secret scan stops the commit", async () => {
+    gitMock.commit
+      .mockResolvedValueOnce({
+        outcome: "needsConfirmation",
+        findings: [{ path: "ws/a.json", line: 3, rule: "GitHub token", excerpt: "ghp_â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢" }],
+      })
+      .mockResolvedValueOnce({ outcome: "committed", short: "abc123" });
+    await commitAndPush(overview([change]));
+    expect(gitMock.push).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Commit anyway" }));
+    });
+    expect(gitMock.commit).toHaveBeenLastCalledWith("/repo/ws", "Update a", true, false);
+    expect(gitMock.push).toHaveBeenCalledWith("/repo/ws", null);
+  });
+
+  it("keeps the commit and shows the error when the push fails", async () => {
+    gitMock.commit.mockResolvedValue({ outcome: "committed", short: "abc123" });
+    await commitAndPush(overview([change]));
+    gitMock.push.mockRejectedValue({ kind: "git", message: "rejected: behind origin/main" });
+    useGit.getState().setCommitDraft("Again");
+    await act(async () => {
+      await useGit.getState().commit("Again", false, false, [], "push");
+    });
+    expect(useGit.getState().error?.message).toBe("rejected: behind origin/main");
+    expect(useGit.getState().notice).toBe("Committed abc123.");
+    expect(useGit.getState().commitDraft).toBe("");
+  });
+
+  it("publishes the branch when there is no upstream and one remote", async () => {
+    gitMock.commit.mockResolvedValue({ outcome: "committed", short: "abc123" });
+    await commitAndPush(publishable({}));
+    expect(gitMock.push).toHaveBeenCalledWith("/repo/ws", null);
+    expect(useGit.getState().notice).toBe("Committed abc123 and pushed to origin/main.");
+  });
+
+  it("opens the publish dialog when there is no upstream and several remotes", async () => {
+    gitMock.commit.mockResolvedValue({ outcome: "committed", short: "abc123" });
+    await commitAndPush(publishable({ remotes: [origin, second] }));
+    expect(gitMock.push).not.toHaveBeenCalled();
+    expect(useGit.getState().publishOpen).toBe(true);
+  });
+
+  it("only commits when there is no remote, and says so", async () => {
+    gitMock.commit.mockResolvedValue({ outcome: "committed", short: "abc123" });
+    await commitAndPush(publishable({ remotes: [], remoteUrl: null }));
+    expect(gitMock.commit).toHaveBeenCalled();
+    expect(gitMock.push).not.toHaveBeenCalled();
+    expect(useGit.getState().notice).toBe("Committed abc123. There is no remote to push to.");
+  });
+
+  it("offers Commit & push in the Save and commit dialog", async () => {
+    gitMock.overview.mockResolvedValue(overview([]));
+    gitMock.stage.mockResolvedValue(undefined);
+    gitMock.push.mockResolvedValue(undefined);
+    gitMock.commit.mockResolvedValue({ outcome: "committed", short: "abc123" });
+    await act(async () => {
+      await useGit.getState().refresh();
+    });
+    useGit.setState({ quickCommit: { files: [change], message: "Update a", otherStaged: 0 } });
+    render(<QuickCommitDialog />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Commit & push" }));
+    });
+    expect(gitMock.commit).toHaveBeenCalledWith("/repo/ws", "Update a", false);
+    expect(gitMock.push).toHaveBeenCalledWith("/repo/ws", null);
+    expect(useGit.getState().flash).toBe("Committed abc123 and pushed to origin/main.");
+  });
+});
+
+describe("Toolbar push and counts", () => {
+  const synced = (ahead: number) => {
+    const o = overview([]);
+    o.repo!.status = { ...o.repo!.status, ahead, behind: 0 };
+    return o;
+  };
+
+  it("hides the counts and disables Push when up to date", async () => {
+    gitMock.overview.mockResolvedValue(synced(0));
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    expect(screen.queryByTitle("Compared with origin/main")).toBeNull();
+    const push = screen.getByRole("button", { name: /Push/ });
+    expect(push).toBeDisabled();
+    expect(push).toHaveAttribute("title", "Nothing to push: this branch is up to date with origin/main");
+  });
+
+  it("shows the counts and enables Push when there are commits to push", async () => {
+    gitMock.overview.mockResolvedValue(synced(2));
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    expect(screen.getByTitle("Compared with origin/main")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /Push/ })[0]).toBeEnabled();
   });
 });
