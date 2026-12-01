@@ -28,9 +28,8 @@ Rust dependencies and a licence list for the npm dependencies.
 
 ## Later, if the project gets traction
 
-- [ ] Register `peafowl.dev`, set it as `homepage` in `package.json` and
-      `src-tauri/Cargo.toml` and as the repository website, and set up
-      `conduct@peafowl.dev` for CODE_OF_CONDUCT.md.
+- [ ] Set up `conduct@peafowl.dev` (for example with Cloudflare Email
+      Routing) and use it in CODE_OF_CONDUCT.md.
 
 ## One-time setup
 

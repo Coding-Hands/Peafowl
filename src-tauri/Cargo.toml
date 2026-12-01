@@ -4,6 +4,7 @@ version = "0.3.0"
 description = "Open-source, local-first API client that keeps your collections in Git"
 authors = ["Peafowl contributors"]
 license = "MIT"
+homepage = "https://peafowl.dev"
 repository = "https://github.com/Coding-Hands/Peafowl"
 edition = "2024"
 publish = false
