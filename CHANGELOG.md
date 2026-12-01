@@ -35,6 +35,22 @@ notes of the GitHub release, so paste each entry there too.
   then push) or **Publish branch**.
 - Fetch, Pull and Push now sit beside the branch picker in the Source
   control toolbar, above the commit box.
+- **Commit & Push:** the commit button has a menu with **Commit & Push**,
+  and the Save and commit dialog has a **Commit & push** button. The push
+  only happens once the commit goes through (after "Commit anyway", if the
+  secret scan stopped it). If the push fails, the commit is kept and the
+  error is shown. A branch that isn't published yet is published, asking
+  where to when there are several remotes.
+- **Clearer commit messages:** a missing message shows a visible error under
+  the box until you type, the draft is kept while you switch tabs, a first
+  line over 72 characters gets a gentle hint, and Mod+Enter with nothing to
+  commit says so.
+- **Safer commits from Source control:** committing without a Git name and
+  email opens the identity dialog instead of failing, and open tabs with
+  unsaved edits ask whether to save them first, commit without them, or
+  cancel.
+- The Source control toolbar hides the ↑ 0 ↓ 0 counts when the branch is up
+  to date, and Push is disabled when there is nothing to push.
 
 ## [0.2.0] - 2026-11-30
 

@@ -60,7 +60,7 @@ const { useApp } = await import("../store/app");
 const { useGit } = await import("../store/git");
 const { confirmDialog } = await import("../lib/ipc");
 const { useEditors } = await import("../store/editors");
-const { IncomingBanner, PullGuardDialog } = await import("./GitQuickDialogs");
+const { IncomingBanner, PullGuardDialog, QuickCommitDialog, UnsavedCommitDialog } = await import("./GitQuickDialogs");
 
 const branch = (name: string, upstream: string | null = null) => ({ name, upstream, ahead: 0, behind: 0, gone: false });
 
@@ -570,5 +570,332 @@ describe("Pulling from anywhere", () => {
     });
     expect(useGit.getState().fetchError).toBe("Authentication failed");
     expect(useGit.getState().error).toBeNull();
+  });
+});
+
+describe("commit area", () => {
+  const modified = (path: string, staged = false): FileChange => ({
+    path,
+    origPath: null,
+    index: staged ? "M" : ".",
+    worktree: staged ? "." : "M",
+    untracked: false,
+    conflicted: false,
+  });
+  const messageBox = () => screen.getByLabelText("Commit message");
+  const click = async (name: string | RegExp) => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name }));
+    });
+  };
+
+  beforeEach(() => {
+    useApp.setState({ tabs: [], activeTab: null });
+    useEditors.setState({ editors: {} });
+  });
+
+  it("shows a persistent inline error for an empty message", async () => {
+    gitMock.overview.mockResolvedValue(overview([modified("ws/a.json")]));
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    await click("Commit all 1 file");
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Enter a commit message.");
+    expect(messageBox()).toHaveAttribute("aria-invalid", "true");
+    expect(messageBox().getAttribute("aria-describedby")).toContain(alert.id);
+    fireEvent.blur(messageBox());
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    fireEvent.change(messageBox(), { target: { value: "x" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(gitMock.commit).not.toHaveBeenCalled();
+  });
+
+  it("keeps the draft when the panel is unmounted and mounted again", async () => {
+    gitMock.overview.mockResolvedValue(overview([modified("ws/a.json")]));
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<GitPanel />);
+    });
+    fireEvent.change(messageBox(), { target: { value: "Work in progress" } });
+    view.unmount();
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    expect(messageBox()).toHaveValue("Work in progress");
+    useGit.getState().reset();
+    expect(useGit.getState().commitDraft).toBe("");
+  });
+
+  it("clears the draft after a successful commit", async () => {
+    gitMock.overview.mockResolvedValue(overview([modified("ws/a.json")]));
+    gitMock.stage.mockResolvedValue(undefined);
+    gitMock.commit.mockResolvedValue({ outcome: "committed", short: "abc123" });
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    fireEvent.change(messageBox(), { target: { value: "Update a" } });
+    await click("Commit all 1 file");
+    expect(gitMock.commit).toHaveBeenCalled();
+    expect(useGit.getState().commitDraft).toBe("");
+  });
+
+  it("hints about a long first line without blocking the commit", async () => {
+    gitMock.overview.mockResolvedValue(overview([modified("ws/a.json")]));
+    gitMock.stage.mockResolvedValue(undefined);
+    gitMock.commit.mockResolvedValue({ outcome: "committed", short: "abc123" });
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    fireEvent.change(messageBox(), { target: { value: `${"a".repeat(80)}\nshort body` } });
+    expect(screen.getByText("The first line is 80 characters. 72 or fewer reads best in Git history.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await click("Commit all 1 file");
+    expect(gitMock.commit).toHaveBeenCalled();
+  });
+
+  it("says so when Mod+Enter finds nothing to commit", async () => {
+    gitMock.overview.mockResolvedValue(overview([]));
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    fireEvent.keyDown(messageBox(), { key: "Enter", ctrlKey: true });
+    expect(screen.getByText("There are no changes to commit.")).toBeInTheDocument();
+    fireEvent.change(messageBox(), { target: { value: "x" } });
+    expect(screen.queryByText("There are no changes to commit.")).toBeNull();
+  });
+
+  it("opens the identity dialog instead of committing without a name and email", async () => {
+    gitMock.overview.mockResolvedValue(overview([modified("ws/a.json")], { identity: { name: "", email: "" } }));
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    fireEvent.change(messageBox(), { target: { value: "Update a" } });
+    await click("Commit all 1 file");
+    expect(useGit.getState().identityOpen).toBe(true);
+    expect(gitMock.commit).not.toHaveBeenCalled();
+    expect(gitMock.stage).not.toHaveBeenCalled();
+  });
+
+  describe("with unsaved tabs", () => {
+    const key = "collections/A/a.request.json";
+    const file = `ws/${key}`;
+    let saved = false;
+    const saveTab = vi.fn();
+
+    /** One open tab with unsaved edits. Saving it writes `file`. */
+    const setup = async (staged: boolean) => {
+      saved = false;
+      saveTab.mockImplementation(async () => {
+        saved = true;
+        return true;
+      });
+      useApp.setState({ tabs: [{ key, kind: "request", path: key }], activeTab: key, saveTab });
+      useEditors.setState({ editors: { [key]: { filePath: key, status: "ready", saved: { name: "A" }, draft: { name: "A2" } } as never } });
+      gitMock.overview.mockImplementation(async () =>
+        overview([modified("ws/other.json", staged), ...(saved ? [modified(file)] : [])]),
+      );
+      gitMock.stage.mockResolvedValue(undefined);
+      gitMock.commit.mockResolvedValue({ outcome: "committed", short: "abc123" });
+      await act(async () => {
+        render(
+          <>
+            <GitPanel />
+            <UnsavedCommitDialog />
+          </>,
+        );
+      });
+      fireEvent.change(messageBox(), { target: { value: "Update" } });
+      await click(staged ? "Commit 1 file" : "Commit all 1 file");
+      return screen.getByRole("dialog", { name: "Unsaved edits would be left out" });
+    };
+
+    it("saves them and stages the saved file when specific files were staged", async () => {
+      const dialog = await setup(true);
+      expect(within(dialog).getByText(key)).toBeInTheDocument();
+      expect(gitMock.commit).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole("button", { name: "Save all and commit" }));
+      });
+      expect(saveTab).toHaveBeenCalledWith(key);
+      expect(gitMock.stage).toHaveBeenCalledWith("/repo/ws", [file]);
+      expect(gitMock.commit).toHaveBeenCalledWith("/repo/ws", "Update", false, false);
+    });
+
+    it("commits every listed change after saving when nothing was staged", async () => {
+      const dialog = await setup(false);
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole("button", { name: "Save all and commit" }));
+      });
+      expect(gitMock.stage).toHaveBeenCalledWith("/repo/ws", ["ws/other.json", file]);
+      expect(gitMock.commit).toHaveBeenCalled();
+    });
+
+    it("does not commit when a save fails", async () => {
+      const dialog = await setup(true);
+      saveTab.mockResolvedValue(false);
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole("button", { name: "Save all and commit" }));
+      });
+      expect(gitMock.commit).not.toHaveBeenCalled();
+    });
+
+    it("commits without them, without saving", async () => {
+      const dialog = await setup(true);
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole("button", { name: "Commit without them" }));
+      });
+      expect(saveTab).not.toHaveBeenCalled();
+      expect(gitMock.commit).toHaveBeenCalledTimes(1);
+    });
+
+    it("cancels without committing, and keeps the message", async () => {
+      const dialog = await setup(true);
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      });
+      expect(saveTab).not.toHaveBeenCalled();
+      expect(gitMock.commit).not.toHaveBeenCalled();
+      expect(messageBox()).toHaveValue("Update");
+    });
+  });
+});
+
+describe("commit and push", () => {
+  const change: FileChange = { path: "ws/a.json", origPath: null, index: ".", worktree: "M", untracked: false, conflicted: false };
+  const second = { name: "backup", fetchUrl: "https://example.com/b.git", pushUrl: "https://example.com/b.git" };
+
+  beforeEach(() => {
+    useApp.setState({ tabs: [], activeTab: null });
+    useEditors.setState({ editors: {} });
+  });
+
+  /** Opens Source control with one change, a message typed, and Commit & Push chosen from the menu. */
+  const commitAndPush = async (o: GitOverview) => {
+    gitMock.overview.mockResolvedValue(o);
+    gitMock.stage.mockResolvedValue(undefined);
+    gitMock.push.mockResolvedValue(undefined);
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    fireEvent.change(screen.getByLabelText("Commit message"), { target: { value: "Update a" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "More commit actions" }));
+    });
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("menu", { name: "Commit actions" })).getByRole("menuitem", { name: "Commit & Push" }));
+    });
+  };
+  const publishable = (patch: Partial<RepoInfo>) => {
+    const o = unpublished(patch);
+    o.repo!.status = { ...o.repo!.status, files: [change] };
+    return o;
+  };
+
+  it("commits, then pushes, from the split button menu", async () => {
+    gitMock.commit.mockResolvedValue({ outcome: "committed", short: "abc123" });
+    await commitAndPush(overview([change]));
+    expect(gitMock.commit).toHaveBeenCalledWith("/repo/ws", "Update a", false, false);
+    expect(gitMock.push).toHaveBeenCalledWith("/repo/ws", null);
+    expect(gitMock.commit.mock.invocationCallOrder[0]).toBeLessThan(gitMock.push.mock.invocationCallOrder[0]);
+    expect(gitMock.pull).not.toHaveBeenCalled();
+    expect(useGit.getState().notice).toBe("Committed abc123 and pushed to origin/main.");
+  });
+
+  it("pushes only after Commit anyway when the secret scan stops the commit", async () => {
+    gitMock.commit
+      .mockResolvedValueOnce({
+        outcome: "needsConfirmation",
+        findings: [{ path: "ws/a.json", line: 3, rule: "GitHub token", excerpt: "ghp_â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢" }],
+      })
+      .mockResolvedValueOnce({ outcome: "committed", short: "abc123" });
+    await commitAndPush(overview([change]));
+    expect(gitMock.push).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Commit anyway" }));
+    });
+    expect(gitMock.commit).toHaveBeenLastCalledWith("/repo/ws", "Update a", true, false);
+    expect(gitMock.push).toHaveBeenCalledWith("/repo/ws", null);
+  });
+
+  it("keeps the commit and shows the error when the push fails", async () => {
+    gitMock.commit.mockResolvedValue({ outcome: "committed", short: "abc123" });
+    await commitAndPush(overview([change]));
+    gitMock.push.mockRejectedValue({ kind: "git", message: "rejected: behind origin/main" });
+    useGit.getState().setCommitDraft("Again");
+    await act(async () => {
+      await useGit.getState().commit("Again", false, false, [], "push");
+    });
+    expect(useGit.getState().error?.message).toBe("rejected: behind origin/main");
+    expect(useGit.getState().notice).toBe("Committed abc123.");
+    expect(useGit.getState().commitDraft).toBe("");
+  });
+
+  it("publishes the branch when there is no upstream and one remote", async () => {
+    gitMock.commit.mockResolvedValue({ outcome: "committed", short: "abc123" });
+    await commitAndPush(publishable({}));
+    expect(gitMock.push).toHaveBeenCalledWith("/repo/ws", null);
+    expect(useGit.getState().notice).toBe("Committed abc123 and pushed to origin/main.");
+  });
+
+  it("opens the publish dialog when there is no upstream and several remotes", async () => {
+    gitMock.commit.mockResolvedValue({ outcome: "committed", short: "abc123" });
+    await commitAndPush(publishable({ remotes: [origin, second] }));
+    expect(gitMock.push).not.toHaveBeenCalled();
+    expect(useGit.getState().publishOpen).toBe(true);
+  });
+
+  it("only commits when there is no remote, and says so", async () => {
+    gitMock.commit.mockResolvedValue({ outcome: "committed", short: "abc123" });
+    await commitAndPush(publishable({ remotes: [], remoteUrl: null }));
+    expect(gitMock.commit).toHaveBeenCalled();
+    expect(gitMock.push).not.toHaveBeenCalled();
+    expect(useGit.getState().notice).toBe("Committed abc123. There is no remote to push to.");
+  });
+
+  it("offers Commit & push in the Save and commit dialog", async () => {
+    gitMock.overview.mockResolvedValue(overview([]));
+    gitMock.stage.mockResolvedValue(undefined);
+    gitMock.push.mockResolvedValue(undefined);
+    gitMock.commit.mockResolvedValue({ outcome: "committed", short: "abc123" });
+    await act(async () => {
+      await useGit.getState().refresh();
+    });
+    useGit.setState({ quickCommit: { files: [change], message: "Update a", otherStaged: 0 } });
+    render(<QuickCommitDialog />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Commit & push" }));
+    });
+    expect(gitMock.commit).toHaveBeenCalledWith("/repo/ws", "Update a", false);
+    expect(gitMock.push).toHaveBeenCalledWith("/repo/ws", null);
+    expect(useGit.getState().flash).toBe("Committed abc123 and pushed to origin/main.");
+  });
+});
+
+describe("Toolbar push and counts", () => {
+  const synced = (ahead: number) => {
+    const o = overview([]);
+    o.repo!.status = { ...o.repo!.status, ahead, behind: 0 };
+    return o;
+  };
+
+  it("hides the counts and disables Push when up to date", async () => {
+    gitMock.overview.mockResolvedValue(synced(0));
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    expect(screen.queryByTitle("Compared with origin/main")).toBeNull();
+    const push = screen.getByRole("button", { name: /Push/ });
+    expect(push).toBeDisabled();
+    expect(push).toHaveAttribute("title", "Nothing to push: this branch is up to date with origin/main");
+  });
+
+  it("shows the counts and enables Push when there are commits to push", async () => {
+    gitMock.overview.mockResolvedValue(synced(2));
+    await act(async () => {
+      render(<GitPanel />);
+    });
+    expect(screen.getByTitle("Compared with origin/main")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /Push/ })[0]).toBeEnabled();
   });
 });

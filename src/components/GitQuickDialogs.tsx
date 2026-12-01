@@ -64,6 +64,9 @@ export function QuickCommitDialog() {
           </div>
           <div className="flex justify-end gap-2">
             <Button onClick={cancel}>Not now</Button>
+            <Button disabled={!message.trim()} onClick={() => void confirm(message.trim(), "push")}>
+              Commit &amp; push
+            </Button>
             <Button type="submit" variant="primary" disabled={!message.trim()}>
               <GitCommitHorizontal className="size-3.5" /> Commit
             </Button>
@@ -186,6 +189,37 @@ export function PullGuardDialog() {
             <Button onClick={() => guard.resolve("mine")}>Pull, keep mine</Button>
             <Button variant="primary" data-autofocus onClick={() => guard.resolve("theirs")}>
               Pull, take theirs
+            </Button>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+/** Before committing from Source control: open tabs with unsaved edits the commit would leave out. */
+export function UnsavedCommitDialog() {
+  const guard = useGit((s) => s.commitGuard);
+  const n = guard?.tabs.length ?? 0;
+  return (
+    <Modal open={!!guard} onClose={() => guard?.resolve("cancel")} title="Unsaved edits would be left out" className="w-[520px]">
+      {guard && (
+        <div className="flex flex-col gap-3">
+          <p>
+            {n === 1 ? "This tab has" : `These ${n} tabs have`} unsaved edits. A commit only includes what is saved:
+          </p>
+          <ul aria-label="Tabs with unsaved edits" className="max-h-40 overflow-auto rounded-md border border-line text-xs">
+            {guard.tabs.map((t) => (
+              <li key={t.key} className="truncate border-b border-line px-2.5 py-1.5 font-mono last:border-b-0" title={t.label}>
+                {t.label}
+              </li>
+            ))}
+          </ul>
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => guard.resolve("cancel")}>Cancel</Button>
+            <Button onClick={() => guard.resolve("skip")}>Commit without them</Button>
+            <Button variant="primary" data-autofocus onClick={() => guard.resolve("save")}>
+              Save all and commit
             </Button>
           </div>
         </div>

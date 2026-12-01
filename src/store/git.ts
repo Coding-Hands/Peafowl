@@ -41,6 +41,12 @@ export interface PullGuard {
   resolve: (choice: "theirs" | "mine" | "cancel") => void;
 }
 
+/** Open tabs with unsaved edits to workspace files that a commit from Source control would leave out. */
+export interface CommitGuard {
+  tabs: { key: string; label: string }[];
+  resolve: (choice: "save" | "skip" | "cancel") => void;
+}
+
 /** A commit offered right after saving (Save and commit). */
 export interface QuickCommit {
   /** The changed files the save wrote (repository-relative); staged on commit. */
@@ -132,7 +138,7 @@ interface GitState {
   /** The last history page was shorter than a full page. */
   logComplete: boolean;
   /** Secret findings waiting for the user to confirm or cancel a commit. */
-  pendingFindings: { message: string; amend: boolean; findings: SecretFinding[] } | null;
+  pendingFindings: { message: string; amend: boolean; findings: SecretFinding[]; then?: "push" } | null;
   /** The Branches dialog is open. */
   branchesOpen: boolean;
   /** The Remotes dialog is open. */
@@ -152,6 +158,10 @@ interface GitState {
   backgroundFetching: boolean;
   /** Asks what to do with unsaved tabs a pull would change. */
   pullGuard: PullGuard | null;
+  /** Asks what to do with unsaved tabs before committing from Source control. */
+  commitGuard: CommitGuard | null;
+  /** The commit message being written; it survives leaving the Source control tab. */
+  commitDraft: string;
   /** A short confirmation shown in the top bar ("Committed 1a2b3c4."), cleared after a few seconds. */
   flash: string | null;
   /** The Git identity dialog (from the top bar) is open. */
@@ -166,8 +176,23 @@ interface GitState {
   /**
    * Commits the staged files. `stageFirst` stages those paths in the same
    * operation first (committing with nothing staged commits every change).
+   * With `then: "push"`, a commit that went through is pushed (see `pushAfterCommit`).
    */
-  commit: (message: string, confirmed?: boolean, amend?: boolean, stageFirst?: string[]) => Promise<boolean>;
+  commit: (
+    message: string,
+    confirmed?: boolean,
+    amend?: boolean,
+    stageFirst?: string[],
+    then?: "push",
+  ) => Promise<boolean>;
+  /**
+   * Before committing from Source control: asks about open tabs with unsaved
+   * edits (which the commit would leave out) and saves them if asked.
+   * Returns the paths to stage in the commit's own operation (`stageAll` is
+   * the list when nothing is staged, else null), or null to not commit.
+   */
+  prepareCommit: (stageAll: string[] | null) => Promise<string[] | null>;
+  setCommitDraft: (message: string) => void;
   selectCommit: (hash: string | null) => Promise<void>;
   loadMoreLog: () => Promise<void>;
   cancelCommit: () => void;
@@ -214,7 +239,7 @@ interface GitState {
    */
   saveAndCommit: () => Promise<void>;
   /** Stages the Save and commit files and commits them with `message`. */
-  confirmQuickCommit: (message: string) => Promise<void>;
+  confirmQuickCommit: (message: string, then?: "push") => Promise<void>;
   cancelQuickCommit: () => void;
   setIdentityOpen: (open: boolean) => void;
   cancel: () => void;
@@ -346,6 +371,29 @@ export const useGit = create<GitState>((set, get) => {
     );
   }
 
+  /**
+   * After a commit: pushes it (no pull first; a failed push throws and the
+   * commit stays). `done` is the finished-commit sentence without its full
+   * stop ("Committed 1a2b3c4"). Returns the final notice. Without an upstream,
+   * one remote publishes the branch, several open the publish dialog, none
+   * means there is nowhere to push.
+   */
+  async function pushAfterCommit(ws: string, done: string): Promise<string> {
+    const repo = get().overview?.repo;
+    const upstream = repo?.status.upstream;
+    if (!upstream && !repo?.remotes.length) return `${done}. There is no remote to push to.`;
+    if (!upstream && repo && repo.remotes.length > 1) {
+      // Which remote to publish to is asked in Source control.
+      useApp.getState().openGit();
+      set({ publishOpen: true });
+      return `${done}.`;
+    }
+    set({ busy: "push" });
+    await ipc.git.push(ws, null);
+    const target = upstream ?? `${repo?.remotes[0].name}/${repo?.branches.current ?? ""}`;
+    return `${done} and pushed to ${target}.`;
+  }
+
   /** What a pull would bring in; only looked up when the branch is behind. */
   async function loadIncoming(ws: string, overview: GitOverview) {
     const repo = overview.repo;
@@ -395,6 +443,8 @@ export const useGit = create<GitState>((set, get) => {
     fetchError: null,
     backgroundFetching: false,
     pullGuard: null,
+    commitGuard: null,
+    commitDraft: "",
 
     refresh: async () => {
       const ws = workspacePath();
@@ -460,20 +510,66 @@ export const useGit = create<GitState>((set, get) => {
       );
     },
 
-    commit: async (message, confirmed = false, amend = false, stageFirst = []) => {
+    commit: async (message, confirmed = false, amend = false, stageFirst = [], then) => {
       let committed = false;
       await op("commit", async (ws) => {
         if (stageFirst.length) await ipc.git.stage(ws, stageFirst);
         const result = await ipc.git.commit(ws, message, confirmed, amend);
         if (result.outcome === "needsConfirmation") {
-          set({ pendingFindings: { message, amend, findings: result.findings } });
+          set({ pendingFindings: { message, amend, findings: result.findings, then } });
         } else {
-          set({ pendingFindings: null, notice: `${amend ? "Amended" : "Committed"} ${result.short}.` });
+          const done = `${amend ? "Amended" : "Committed"} ${result.short}`;
+          set({ pendingFindings: null, notice: `${done}.` });
           committed = true;
+          // A failed push throws: the commit stays and the error shows in the panel.
+          if (then === "push") set({ notice: await pushAfterCommit(ws, done) });
         }
       });
+      if (committed) set({ commitDraft: "" });
       return committed;
     },
+
+    prepareCommit: async (stageAll) => {
+      const unchanged = stageAll ?? [];
+      const dirty = useApp
+        .getState()
+        .tabs.map((tab, index) => ({ tab, index }))
+        .filter(({ tab }) => savedTargets(tab).length > 0 && isTabDirty(tab.key));
+      if (!dirty.length) return unchanged;
+      const tabs = dirty.map(({ tab }) => ({ key: tab.key, label: tab.path ?? tab.key }));
+      const choice = await new Promise<"save" | "skip" | "cancel">((resolve) => set({ commitGuard: { tabs, resolve } }));
+      set({ commitGuard: null });
+      if (choice === "cancel") return null;
+      if (choice === "skip") return unchanged;
+
+      const saved: { before: Tab; after: Tab }[] = [];
+      let failed = false;
+      for (const { tab, index } of dirty) {
+        // An earlier save can re-key later tabs (a renamed collection moves its requests).
+        const tabsNow = useApp.getState().tabs;
+        const before = tabsNow.find((t) => t.key === tab.key) ?? (tabsNow[index]?.kind === tab.kind ? tabsNow[index] : undefined);
+        if (!before) continue;
+        if (!(await useApp.getState().saveTab(before.key))) {
+          failed = true; // the editor shows why
+          break;
+        }
+        const tabsAfter = useApp.getState().tabs;
+        const after = tabsAfter.find((t) => t.key === before.key) ?? (tabsAfter[index]?.kind === before.kind ? tabsAfter[index] : before);
+        saved.push({ before, after });
+      }
+      await get().refresh();
+      if (failed) return null;
+      const repo = get().overview?.repo;
+      if (!repo) return unchanged;
+      // Nothing staged: commit every change now listed, the saved files included.
+      if (stageAll) return repo.status.files.filter(isUnstaged).map((f) => f.path);
+      const paths = saved.flatMap(({ before, after }) =>
+        filesForSave(repo.status.files, repo.workspacePrefix, before, after).filter(isUnstaged).map((f) => f.path),
+      );
+      return [...new Set(paths)];
+    },
+
+    setCommitDraft: (commitDraft) => set({ commitDraft }),
 
     selectCommit: async (hash) => {
       const ws = workspacePath();
@@ -697,15 +793,20 @@ export const useGit = create<GitState>((set, get) => {
       set({ quickCommit: { files, message: suggestMessage(after, files), otherStaged } });
     },
 
-    confirmQuickCommit: async (message) => {
+    confirmQuickCommit: async (message, then) => {
       const quick = get().quickCommit;
       const ws = workspacePath();
       if (!quick || !ws || !message.trim() || get().busy) return;
       set({ quickCommit: null, busy: "commit", error: null, notice: null });
       let outcome: CommitOutcome | null = null;
+      let flash = "";
       try {
         await ipc.git.stage(ws, quick.files.map((f) => f.path));
         outcome = await ipc.git.commit(ws, message, false);
+        if (outcome.outcome === "committed") {
+          flash = `Committed ${outcome.short}.`;
+          if (then === "push") flash = await pushAfterCommit(ws, `Committed ${outcome.short}`);
+        }
       } catch (err) {
         const e = toAppError(err);
         if (e.kind !== "cancelled") useApp.getState().showError(e);
@@ -715,10 +816,10 @@ export const useGit = create<GitState>((set, get) => {
       }
       if (outcome?.outcome === "needsConfirmation") {
         // The files stay staged; Source control shows the findings and "Commit anyway".
-        set({ pendingFindings: { message, amend: false, findings: outcome.findings } });
+        set({ pendingFindings: { message, amend: false, findings: outcome.findings, then } });
         useApp.getState().openGit();
       } else if (outcome) {
-        showFlash(`Committed ${outcome.short}.`);
+        showFlash(flash);
       }
     },
 
@@ -730,6 +831,7 @@ export const useGit = create<GitState>((set, get) => {
     reset: () => {
       lastAutoFetch = 0;
       get().pullGuard?.resolve("cancel");
+      get().commitGuard?.resolve("cancel");
       set({
         overview: null,
         selected: null,
@@ -750,6 +852,8 @@ export const useGit = create<GitState>((set, get) => {
         dismissedIncoming: null,
         fetchError: null,
         pullGuard: null,
+        commitGuard: null,
+        commitDraft: "",
       });
     },
   };
