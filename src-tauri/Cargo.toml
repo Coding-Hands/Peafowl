@@ -1,6 +1,6 @@
 [package]
 name = "peafowl"
-version = "0.2.0"
+version = "0.3.0"
 description = "Open-source, local-first API client that keeps your collections in Git"
 authors = ["Peafowl contributors"]
 license = "MIT"

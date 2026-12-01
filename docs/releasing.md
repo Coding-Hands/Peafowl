@@ -31,10 +31,15 @@ Rust dependencies and a licence list for the npm dependencies.
 - [ ] Register `peafowl.dev`, set it as `homepage` in `package.json` and
       `src-tauri/Cargo.toml` and as the repository website, and set up
       `conduct@peafowl.dev` for CODE_OF_CONDUCT.md.
-- [ ] In the repository settings, enable private vulnerability reporting
-      (SECURITY.md relies on it) and Dependabot alerts.
 
 ## One-time setup
+
+The build job runs in the `release` environment (Settings → Environments):
+only `v*` tags and `main` can use it, and a repository admin approves each
+run before it starts. Add the **secrets** below to that environment, not
+to the repository, so no other workflow can read them. **Variables** (such
+as `TAURI_UPDATER_PUBKEY`) aren't sensitive and can stay at repository
+level.
 
 ### Updater signing key (required for in-app updates)
 
@@ -94,12 +99,17 @@ Unsigned Windows installers trigger SmartScreen warnings.
    `node scripts/version.mjs --check` (also run in CI) verifies they agree.
 2. In `CHANGELOG.md`, move the "Unreleased" entries under a heading for
    the new version (for example `## [0.2.0] - 2027-01-15`), then commit
-   and push.
-3. Tag and push the tag:
+   on a branch and open a pull request.
+3. Once that change is merged into `main` (through a pull request), tag
+   the merge commit and push the tag. Only repository admins can push
+   `v*` tags:
    ```sh
+   git switch main && git pull
    git tag v0.2.0
    git push origin v0.2.0
    ```
+   Then approve the run under Actions → the Release run → Review
+   deployments.
    The workflow refuses a tag that doesn't match the version. A tag with a
    pre-release suffix (`v0.2.0-beta.1`) creates a pre-release, which the
    in-app updater ignores.
