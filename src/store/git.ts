@@ -41,6 +41,12 @@ export interface PullGuard {
   resolve: (choice: "theirs" | "mine" | "cancel") => void;
 }
 
+/** Open tabs with unsaved edits to workspace files that a commit from Source control would leave out. */
+export interface CommitGuard {
+  tabs: { key: string; label: string }[];
+  resolve: (choice: "save" | "skip" | "cancel") => void;
+}
+
 /** A commit offered right after saving (Save and commit). */
 export interface QuickCommit {
   /** The changed files the save wrote (repository-relative); staged on commit. */
@@ -152,6 +158,10 @@ interface GitState {
   backgroundFetching: boolean;
   /** Asks what to do with unsaved tabs a pull would change. */
   pullGuard: PullGuard | null;
+  /** Asks what to do with unsaved tabs before committing from Source control. */
+  commitGuard: CommitGuard | null;
+  /** The commit message being written; it survives leaving the Source control tab. */
+  commitDraft: string;
   /** A short confirmation shown in the top bar ("Committed 1a2b3c4."), cleared after a few seconds. */
   flash: string | null;
   /** The Git identity dialog (from the top bar) is open. */
@@ -168,6 +178,14 @@ interface GitState {
    * operation first (committing with nothing staged commits every change).
    */
   commit: (message: string, confirmed?: boolean, amend?: boolean, stageFirst?: string[]) => Promise<boolean>;
+  /**
+   * Before committing from Source control: asks about open tabs with unsaved
+   * edits (which the commit would leave out) and saves them if asked.
+   * Returns the paths to stage in the commit's own operation (`stageAll` is
+   * the list when nothing is staged, else null), or null to not commit.
+   */
+  prepareCommit: (stageAll: string[] | null) => Promise<string[] | null>;
+  setCommitDraft: (message: string) => void;
   selectCommit: (hash: string | null) => Promise<void>;
   loadMoreLog: () => Promise<void>;
   cancelCommit: () => void;
@@ -395,6 +413,8 @@ export const useGit = create<GitState>((set, get) => {
     fetchError: null,
     backgroundFetching: false,
     pullGuard: null,
+    commitGuard: null,
+    commitDraft: "",
 
     refresh: async () => {
       const ws = workspacePath();
@@ -472,8 +492,51 @@ export const useGit = create<GitState>((set, get) => {
           committed = true;
         }
       });
+      if (committed) set({ commitDraft: "" });
       return committed;
     },
+
+    prepareCommit: async (stageAll) => {
+      const unchanged = stageAll ?? [];
+      const dirty = useApp
+        .getState()
+        .tabs.map((tab, index) => ({ tab, index }))
+        .filter(({ tab }) => savedTargets(tab).length > 0 && isTabDirty(tab.key));
+      if (!dirty.length) return unchanged;
+      const tabs = dirty.map(({ tab }) => ({ key: tab.key, label: tab.path ?? tab.key }));
+      const choice = await new Promise<"save" | "skip" | "cancel">((resolve) => set({ commitGuard: { tabs, resolve } }));
+      set({ commitGuard: null });
+      if (choice === "cancel") return null;
+      if (choice === "skip") return unchanged;
+
+      const saved: { before: Tab; after: Tab }[] = [];
+      let failed = false;
+      for (const { tab, index } of dirty) {
+        // An earlier save can re-key later tabs (a renamed collection moves its requests).
+        const tabsNow = useApp.getState().tabs;
+        const before = tabsNow.find((t) => t.key === tab.key) ?? (tabsNow[index]?.kind === tab.kind ? tabsNow[index] : undefined);
+        if (!before) continue;
+        if (!(await useApp.getState().saveTab(before.key))) {
+          failed = true; // the editor shows why
+          break;
+        }
+        const tabsAfter = useApp.getState().tabs;
+        const after = tabsAfter.find((t) => t.key === before.key) ?? (tabsAfter[index]?.kind === before.kind ? tabsAfter[index] : before);
+        saved.push({ before, after });
+      }
+      await get().refresh();
+      if (failed) return null;
+      const repo = get().overview?.repo;
+      if (!repo) return unchanged;
+      // Nothing staged: commit every change now listed, the saved files included.
+      if (stageAll) return repo.status.files.filter(isUnstaged).map((f) => f.path);
+      const paths = saved.flatMap(({ before, after }) =>
+        filesForSave(repo.status.files, repo.workspacePrefix, before, after).filter(isUnstaged).map((f) => f.path),
+      );
+      return [...new Set(paths)];
+    },
+
+    setCommitDraft: (commitDraft) => set({ commitDraft }),
 
     selectCommit: async (hash) => {
       const ws = workspacePath();
@@ -730,6 +793,7 @@ export const useGit = create<GitState>((set, get) => {
     reset: () => {
       lastAutoFetch = 0;
       get().pullGuard?.resolve("cancel");
+      get().commitGuard?.resolve("cancel");
       set({
         overview: null,
         selected: null,
@@ -750,6 +814,8 @@ export const useGit = create<GitState>((set, get) => {
         dismissedIncoming: null,
         fetchError: null,
         pullGuard: null,
+        commitGuard: null,
+        commitDraft: "",
       });
     },
   };

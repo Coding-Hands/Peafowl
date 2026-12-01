@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -672,9 +672,16 @@ function CommitBox({
   unstaged: string[];
   hasConflicts: boolean;
 }) {
-  const [message, setMessage] = useState("");
+  const message = useGit((s) => s.commitDraft);
+  const setMessage = useGit((s) => s.setCommitDraft);
+  const prepareCommit = useGit((s) => s.prepareCommit);
   const [amend, setAmend] = useState(false);
   const [needMessage, setNeedMessage] = useState(false);
+  const [noChanges, setNoChanges] = useState(false);
+  const ids = useId();
+  const errorId = `${ids}-error`;
+  const hintId = `${ids}-hint`;
+  const noteId = `${ids}-note`;
   const textarea = useRef<HTMLTextAreaElement>(null);
   const commit = useGit((s) => s.commit);
   const sync = useGit((s) => s.sync);
@@ -706,15 +713,29 @@ function CommitBox({
         ? "publish"
         : "idle";
 
+  const firstLine = message.split("\n")[0].length;
+  const showNoChanges = noChanges && !hasWork;
+
   const submit = async (confirmed = false) => {
-    if (!confirmed && !message.trim()) {
-      setNeedMessage(true);
-      textarea.current?.focus();
-      return;
+    let stageFirst = confirmed || !stageAll ? [] : unstaged;
+    if (!confirmed) {
+      if (!message.trim()) {
+        setNeedMessage(true);
+        textarea.current?.focus();
+        return;
+      }
+      if (!repo.identity.name || !repo.identity.email) {
+        useGit.getState().setIdentityOpen(true);
+        return;
+      }
+      if (!hasConflicts) {
+        const prepared = await prepareCommit(stageAll ? unstaged : null);
+        if (!prepared) return;
+        stageFirst = prepared;
+      }
     }
     const text = confirmed ? (pending?.message ?? message) : message;
-    if (await commit(text, confirmed, confirmed ? (pending?.amend ?? amending) : amending, confirmed || !stageAll ? [] : unstaged)) {
-      setMessage("");
+    if (await commit(text, confirmed, confirmed ? (pending?.amend ?? amending) : amending, stageFirst)) {
       setAmend(false);
     }
   };
@@ -800,26 +821,29 @@ function CommitBox({
         value={message}
         rows={3}
         placeholder={
-          needMessage
-            ? "Enter a commit message"
-            : merging
-              ? "Merge commit message"
-              : amending
-                ? "New message for the last commit"
-                : `Commit message (${shortcutLabel("Mod+Enter")} to commit)`
+          merging
+            ? "Merge commit message"
+            : amending
+              ? "New message for the last commit"
+              : `Commit message (${shortcutLabel("Mod+Enter")} to commit)`
         }
         aria-label="Commit message"
         aria-invalid={needMessage || undefined}
+        aria-describedby={
+          [needMessage && errorId, firstLine > 72 && hintId, showNoChanges && noteId].filter(Boolean).join(" ") || undefined
+        }
         onChange={(e) => {
           setMessage(e.target.value);
           setNeedMessage(false);
+          setNoChanges(false);
         }}
-        onBlur={() => setNeedMessage(false)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
             e.preventDefault();
             e.stopPropagation();
-            if (hasWork && busy === null) void submit();
+            if (busy !== null) return;
+            if (hasWork) void submit();
+            else setNoChanges(true);
           }
         }}
         className={cn(
@@ -827,6 +851,21 @@ function CommitBox({
           needMessage ? "border-danger focus:border-danger" : "border-line",
         )}
       />
+      {needMessage && (
+        <p id={errorId} role="alert" className="text-xs text-danger">
+          Enter a commit message.
+        </p>
+      )}
+      {firstLine > 72 && (
+        <p id={hintId} className="text-xs text-muted">
+          The first line is {firstLine} characters. 72 or fewer reads best in Git history.
+        </p>
+      )}
+      {showNoChanges && (
+        <p id={noteId} role="status" className="text-xs text-muted">
+          There are no changes to commit.
+        </p>
+      )}
       {primary}
       {hasCommits && !merging && (
         <label

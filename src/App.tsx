@@ -9,7 +9,7 @@ import { InteropImportDialog } from "./components/InteropImportDialog";
 import { CurlImportDialog } from "./components/CurlImportDialog";
 import { ExportDialog } from "./components/ExportDialog";
 import { SpecSyncDialog } from "./components/SpecSyncDialog";
-import { IdentityDialog, IncomingBanner, PullGuardDialog, QuickCommitDialog } from "./components/GitQuickDialogs";
+import { IdentityDialog, IncomingBanner, PullGuardDialog, QuickCommitDialog, UnsavedCommitDialog } from "./components/GitQuickDialogs";
 import { MoveDialog } from "./components/MoveDialog";
 import { NamePromptDialog } from "./components/NamePromptDialog";
 import { Sidebar } from "./components/Sidebar";
@@ -64,6 +64,7 @@ export default function App() {
       <QuickCommitDialog />
       <IdentityDialog />
       <PullGuardDialog />
+      <UnsavedCommitDialog />
     </div>
   );
 }
