@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error -- plain JavaScript module without type declarations
-import { isSemver, readVersions, releaseConfig, setVersions, versionProblems } from "./release-lib.mjs";
+import { changelogSection, isSemver, readVersions, releaseConfig, releaseNotesMarkdown, releaseNotesPlain, setVersions, unwrapMarkdown, versionProblems } from "./release-lib.mjs";
 
 const files = {
   packageJson: '{\n  "name": "peafowl",\n  "private": true,\n  "version": "0.1.0",\n  "dependencies": { "x": "1.0.0" }\n}\n',
@@ -69,5 +69,64 @@ describe("release config", () => {
 
     const cloud = releaseConfig({ WINDOWS_SIGN_COMMAND: 'trusted-signing-cli -e https://x -a acct -c profile "%1"' });
     expect(cloud.config.bundle.windows).toEqual({ signCommand: 'trusted-signing-cli -e https://x -a acct -c profile "%1"' });
+  });
+});
+
+describe("release notes", () => {
+  const changelog = [
+    "# Changelog",
+    "",
+    "## [Unreleased]",
+    "",
+    "## [1.2.0] - 2027-01-15",
+    "",
+    "### Added",
+    "",
+    "- **Save and commit** (`Mod+Shift+S`): save, then",
+    "  commit what changed. See [the docs](https://example.com).",
+    "- Second item.",
+    "",
+    "A closing paragraph that is",
+    "wrapped over two lines.",
+    "",
+    "## [1.1.0] - 2027-01-01",
+    "",
+    "- Older entry.",
+    "",
+    "[Unreleased]: https://github.com/acme/peafowl/compare/v1.2.0...HEAD",
+    "[1.2.0]: https://github.com/acme/peafowl/compare/v1.1.0...v1.2.0",
+    "[1.1.0]: https://github.com/acme/peafowl/releases/tag/v1.1.0",
+    "",
+  ].join("\r\n");
+
+  it("finds a version's section and its compare link", () => {
+    const section = changelogSection(changelog, "1.2.0");
+    expect(section.link).toBe("https://github.com/acme/peafowl/compare/v1.1.0...v1.2.0");
+    expect(section.body.startsWith("### Added")).toBe(true);
+    expect(section.body).not.toContain("1.1.0");
+    // The last section stops at the link references.
+    expect(changelogSection(changelog, "1.1.0")?.body).toBe("- Older entry.");
+    expect(changelogSection(changelog, "9.9.9")).toBeNull();
+    expect(changelogSection(changelog, "Unreleased")).toBeNull(); // empty
+  });
+
+  it("unwraps hard-wrapped list items and paragraphs, but not code blocks", () => {
+    expect(unwrapMarkdown("- one\n  two\n- three\n\npara\ngraph\n### Head\nnext")).toBe("- one two\n- three\n\npara graph\n### Head\nnext");
+    expect(unwrapMarkdown("```\na\nb\n```")).toBe("```\na\nb\n```");
+  });
+
+  it("gives Markdown for GitHub and plain text for the update banner", () => {
+    const section = changelogSection(changelog, "1.2.0");
+    expect(releaseNotesMarkdown(section)).toBe(
+      "### Added\n\n- **Save and commit** (`Mod+Shift+S`): save, then commit what changed. See [the docs](https://example.com).\n- Second item.\n\nA closing paragraph that is wrapped over two lines.\n\n**Full changelog:** https://github.com/acme/peafowl/compare/v1.1.0...v1.2.0\n",
+    );
+    expect(releaseNotesPlain(section)).toBe(
+      "Added\n\n- Save and commit (Mod+Shift+S): save, then commit what changed. See the docs.\n- Second item.\n\nA closing paragraph that is wrapped over two lines.\n",
+    );
+  });
+
+  it("has notes for the current version in the real CHANGELOG.md", () => {
+    const version = JSON.parse(readFileSync("package.json", "utf8")).version;
+    expect(changelogSection(readFileSync("CHANGELOG.md", "utf8"), version)).not.toBeNull();
   });
 });
