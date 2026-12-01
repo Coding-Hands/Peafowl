@@ -7,6 +7,8 @@ notes of the GitHub release, so paste each entry there too.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
 ### Added
 
 - **Save and commit** (`Mod+Shift+S` or the command palette): save, then
@@ -15,7 +17,6 @@ notes of the GitHub release, so paste each entry there too.
 - **Git identity in the top bar:** your initials show who commits are
   recorded as; hover for the name and email, click to change them. A
   warning shows when Git has no name or email yet.
-
 - **Stay up to date from anywhere:** remotes are fetched in the background
   (on open, on focus and every 5 minutes; never opens a sign-in window). A
   bar shows new commits on the remote, who made them and what they change,
@@ -51,6 +52,14 @@ notes of the GitHub release, so paste each entry there too.
   cancel.
 - The Source control toolbar hides the ↑ 0 ↓ 0 counts when the branch is up
   to date, and Push is disabled when there is nothing to push.
+- **Reload workspace** now sits next to the workspace name, and the
+  workspace menu lists it as "Reload from disk".
+- The Windows and macOS installers show Peafowl artwork.
+
+### Fixed
+
+- On Windows, an SSH key path written with a lowercase or uppercase drive
+  letter (`c:\…`, `C:\…`, `/c/…`) is recognized as the same key.
 
 ## [0.2.0] - 2026-11-30
 
@@ -140,6 +149,7 @@ First public beta.
   version in Settings, and a **Report an issue** button in Settings that
   opens the GitHub issue tracker.
 
-[Unreleased]: https://github.com/Coding-Hands/Peafowl/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Coding-Hands/Peafowl/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Coding-Hands/Peafowl/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Coding-Hands/Peafowl/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Coding-Hands/Peafowl/releases/tag/v0.1.0
