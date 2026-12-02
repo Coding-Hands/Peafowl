@@ -40,7 +40,7 @@ changes in pull requests. No account, cloud sync or subscription.
   a collection as OpenAPI 3.1, and sync a collection with a new spec
   version without losing your edits.
 - **Small and native.** Built with [Tauri](https://tauri.app/) and Rust:
-  a ~5 MB installer, the system webview instead of a bundled browser, and
+  an installer of about 5 MB on Windows, the system webview instead of a bundled browser, and
   requests sent from Rust, so browser CORS rules never get in the way.
 
 ## Features
