@@ -14,7 +14,9 @@ publish = false
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "peafowl_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Desktop-only: "staticlib" (iOS) and "cdylib" (Android) are omitted because each
+# adds a >1 GB artifact per debug build. Add them back if mobile targets are set up.
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -45,6 +47,11 @@ regex = "1"
 rquickjs = "0.15"
 csv = "1"
 
+
+# Keep full debug info for our own crate, but skip it for dependencies: it is most
+# of target/debug's size and is rarely needed when stepping through our code.
+[profile.dev.package."*"]
+debug = false
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
