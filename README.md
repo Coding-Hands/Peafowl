@@ -5,7 +5,7 @@
 <h1 align="center">Peafowl</h1>
 
 <p align="center">
-  <strong>An open-source, local-first API client that keeps your collections in Git.</strong>
+  <strong>An open-source, local-first API client where requests are files you review in pull requests.</strong>
 </p>
 
 <p align="center">
@@ -34,8 +34,10 @@ changes in pull requests. No account, cloud sync or subscription.
   order make for clean diffs and few merge conflicts. Stage, commit, pull,
   push and switch branches without leaving the app.
 - **Local-first and private.** Everything works offline. No sign-in, no
-  telemetry. Secrets stay in your OS credential store and never land in
-  the repository, and a pre-commit scan catches the ones that try.
+  telemetry; the only network request Peafowl makes on its own is the
+  update check at startup, which you can turn off in Settings. Secrets
+  stay in your OS credential store and never land in the repository, and
+  a pre-commit scan catches the ones that try.
 - **OpenAPI in both directions.** Import a spec into a collection, export
   a collection as OpenAPI 3.1, and sync a collection with a new spec
   version without losing your edits.
