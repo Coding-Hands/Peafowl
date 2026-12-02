@@ -22,6 +22,8 @@ jobs:
   check:
     name: Check version
     runs-on: ubuntu-22.04
+    outputs:
+      notes: ${{ steps.notes.outputs.plain }}
     steps:
       - uses: actions/checkout@v4
       - name: Versions agree (and match the tag)
@@ -31,6 +33,19 @@ jobs:
           else
             node scripts/version.mjs --check
           fi
+      # The in-app update banner shows the notes in latest.json, which come
+      # from releaseBody below, as plain text. Fails if CHANGELOG.md has no
+      # section for this version. The sbom job later replaces the GitHub
+      # release body with the Markdown version.
+      - name: Release notes from CHANGELOG.md
+        id: notes
+        run: |
+          version=$(node -p "require('./package.json').version")
+          {
+            echo "plain<<__RELEASE_NOTES__"
+            node scripts/release-notes.mjs "$version" --plain
+            echo "__RELEASE_NOTES__"
+          } >> "$GITHUB_OUTPUT"
 
   build:
     name: Build (${{ matrix.name }})
@@ -132,14 +147,14 @@ jobs:
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Peafowl v__VERSION__
-          releaseBody: See CHANGELOG.md for what changed. Installers are below.
+          releaseBody: ${{ needs.check.outputs.notes }}
           releaseDraft: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           includeUpdaterJson: true
           args: ${{ matrix.args }} --config src-tauri/tauri.release.conf.json
 
   sbom:
-    name: Software bill of materials
+    name: SBOM and release notes
     needs: build
     runs-on: ubuntu-22.04
     steps:
@@ -163,3 +178,12 @@ jobs:
         run: |
           version=$(node -p "require('./package.json').version")
           gh release upload "v${version}" src-tauri/peafowl.rust.cdx.json third-party-npm-licenses.json --clobber
+      # latest.json keeps the plain-text notes for the update banner; the
+      # GitHub release page gets the same notes as Markdown.
+      - name: Release page notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          node scripts/release-notes.mjs "$version" > "$RUNNER_TEMP/notes.md"
+          gh release edit "v${version}" --notes-file "$RUNNER_TEMP/notes.md"

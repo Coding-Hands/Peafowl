@@ -97,8 +97,12 @@ Unsigned Windows installers trigger SmartScreen warnings.
    `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock`.
    `node scripts/version.mjs --check` (also run in CI) verifies they agree.
 2. In `CHANGELOG.md`, move the "Unreleased" entries under a heading for
-   the new version (for example `## [0.2.0] - 2027-01-15`), then commit
-   on a branch and open a pull request.
+   the new version (for example `## [0.2.0] - 2027-01-15`) and add its
+   `[0.2.0]: …/compare/v0.1.0...v0.2.0` link at the bottom, then commit
+   on a branch and open a pull request. These entries become the release
+   notes: the workflow stops if the version has none. Preview them with
+   `node scripts/release-notes.mjs 0.2.0` (add `--plain` for the
+   update banner's version).
 3. Once that change is merged into `main` (through a pull request), tag
    the merge commit and push the tag. Only repository admins can push
    `v*` tags:
@@ -113,8 +117,10 @@ Unsigned Windows installers trigger SmartScreen warnings.
    pre-release suffix (`v0.2.0-beta.1`) creates a pre-release, which the
    in-app updater ignores.
 4. When the workflow finishes, review the draft release (installers,
-   `latest.json`, SBOM), paste the changelog entry into its notes (the
-   updater shows them), and publish it.
+   `latest.json`, SBOM, notes) and publish it. The notes are filled in
+   from `CHANGELOG.md`: as Markdown on the release page, and as plain
+   text in `latest.json`, which is what the in-app update banner shows.
+   Editing the release page afterwards doesn't change the banner.
 
 ## How updates reach users
 

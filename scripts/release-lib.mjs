@@ -86,3 +86,71 @@ export function releaseConfig(env) {
   if (!config.plugins.updater) delete config.plugins.updater;
   return { config, notes };
 }
+
+/**
+ * The body of a version's section in CHANGELOG.md (between "## [x.y.z]" and
+ * the next "## [" heading), or null when there is no such section. The
+ * "Full changelog" compare link comes from the "[x.y.z]: …" reference at the
+ * bottom of the file, when there is one.
+ */
+export function changelogSection(changelog, version) {
+  const text = changelog.replace(/\r\n/g, "\n");
+  const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const heading = new RegExp(`^## \\[${escaped}\\][^\\n]*\\n`, "m").exec(text);
+  if (!heading) return null;
+  const rest = text.slice(heading.index + heading[0].length);
+  const next = rest.search(/^## \[|^\[[^\]]+\]: /m);
+  const body = (next === -1 ? rest : rest.slice(0, next)).trim();
+  if (!body) return null;
+  const link = new RegExp(`^\\[${escaped}\\]: (\\S+)`, "m").exec(text)?.[1];
+  return { body, link };
+}
+
+/**
+ * Joins hard-wrapped lines: GitHub release notes and the in-app update
+ * banner both show every newline, so a list item or paragraph must be one
+ * line.
+ */
+export function unwrapMarkdown(markdown) {
+  const out = [];
+  let inFence = false;
+  let joinable = false; // whether the previous line is prose that can take a continuation
+  for (const line of markdown.split("\n")) {
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      out.push(line);
+      joinable = false;
+      continue;
+    }
+    const blank = line.trim() === "";
+    const starts = /^\s*([-*+] |\d+\. |#|>)/.test(line);
+    if (!inFence && joinable && !blank && !starts) {
+      out[out.length - 1] += ` ${line.trim()}`;
+      continue;
+    }
+    out.push(line);
+    joinable = !inFence && !blank && !/^\s*#/.test(line);
+  }
+  return out.join("\n");
+}
+
+/** Release notes for GitHub: the changelog section as Markdown. */
+export function releaseNotesMarkdown(section) {
+  const body = unwrapMarkdown(section.body);
+  return section.link ? `${body}\n\n**Full changelog:** ${section.link}\n` : `${body}\n`;
+}
+
+/**
+ * Release notes for the in-app update banner, which shows plain text: no
+ * Markdown emphasis, code spans, link syntax or heading markers.
+ */
+export function releaseNotesPlain(section) {
+  return (
+    unwrapMarkdown(section.body)
+      .replace(/^#{1,6}\s+/gm, "")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/(\*\*|__)(.+?)\1/g, "$2")
+      .replace(/`([^`]+)`/g, "$1")
+      .trim() + "\n"
+  );
+}

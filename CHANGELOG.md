@@ -2,8 +2,8 @@
 
 All notable changes to Peafowl are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
-[Semantic Versioning](https://semver.org/). The in-app updater shows the
-notes of the GitHub release, so paste each entry there too.
+[Semantic Versioning](https://semver.org/). Each version's entry becomes
+its release notes, on the GitHub release and in the in-app updater.
 
 ## [Unreleased]
 
