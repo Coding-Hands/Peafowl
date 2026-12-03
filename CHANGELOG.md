@@ -7,6 +7,8 @@ its release notes, on the GitHub release and in the in-app updater.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-03
+
 ### Fixed
 
 - Text selected within a single line of a response body or editor is now
@@ -158,7 +160,8 @@ First public beta.
   version in Settings, and a **Report an issue** button in Settings that
   opens the GitHub issue tracker.
 
-[Unreleased]: https://github.com/Coding-Hands/Peafowl/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Coding-Hands/Peafowl/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/Coding-Hands/Peafowl/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Coding-Hands/Peafowl/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Coding-Hands/Peafowl/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Coding-Hands/Peafowl/releases/tag/v0.1.0
