@@ -54,6 +54,7 @@ const theme = EditorView.theme({
   ".cm-placeholder": { color: "var(--muted)" },
   ".cm-foldGutter span": { color: "var(--muted)" },
   ".cm-panels": { backgroundColor: "var(--raised)", color: "var(--fg)" },
+  ".cm-selectionMatch": { backgroundColor: "var(--selection-match)" },
   ".cm-searchMatch": { backgroundColor: "var(--search-match)" },
 });
 
