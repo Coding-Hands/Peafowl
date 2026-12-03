@@ -103,6 +103,11 @@ pub fn scan_diff(diff: &str) -> Vec<Finding> {
     findings
 }
 
+/// Whether `scan_file` looks at this file's content (environment files).
+pub fn reads_content(path: &str) -> bool {
+    path.split('/').rev().nth(1) == Some("environments") && path.ends_with(".json")
+}
+
 /// Whole-file checks on staged paths and (for environment files) their
 /// staged content.
 pub fn scan_file(path: &str, staged_content: Option<&str>) -> Vec<Finding> {
@@ -116,9 +121,7 @@ pub fn scan_file(path: &str, staged_content: Option<&str>) -> Vec<Finding> {
             excerpt: String::new(),
         });
     }
-    let in_env_dir = path.split('/').rev().nth(1) == Some("environments");
-    if in_env_dir
-        && name.ends_with(".json")
+    if reads_content(path)
         && let Some(text) = staged_content
         && let Ok(Value::Object(map)) = serde_json::from_str::<Value>(text)
         && let Some(vars) = map.get("variables").and_then(Value::as_array)
