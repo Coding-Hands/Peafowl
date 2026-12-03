@@ -7,6 +7,14 @@ its release notes, on the GitHub release and in the in-app updater.
 
 ## [Unreleased]
 
+### Fixed
+
+- Text selected within a single line of a response body or editor is now
+  highlighted; the current-line background was covering it.
+- Staging, unstaging, discarding or committing hundreds of files at once no
+  longer fails on Windows with "The filename or extension is too long".
+- The secret scan before a commit is much faster with many changed files.
+
 ## [0.3.0] - 2026-12-01
 
 ### Added

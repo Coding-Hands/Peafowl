@@ -17,6 +17,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::Serialize;
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tokio::sync::oneshot;
 
@@ -81,6 +82,8 @@ struct RunOpts {
     ok_codes: &'static [i32],
     /// Nobody asked for this run: never open a credential manager's sign-in window.
     background: bool,
+    /// Written to Git's standard input (closed right away when None).
+    stdin: Option<Vec<u8>>,
 }
 
 impl Git {
@@ -113,7 +116,11 @@ impl Git {
         let mut cmd = Command::new(&self.program);
         cmd.current_dir(cwd)
             .args(["-c", "core.quotepath=false", "-c", "color.ui=false"])
-            .stdin(Stdio::null())
+            .stdin(if opts.stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
@@ -166,7 +173,7 @@ impl Git {
         }
         cmd.args(args);
 
-        let child = cmd.spawn().map_err(|e| {
+        let mut child = cmd.spawn().map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 AppError::GitMissing
             } else {
@@ -183,8 +190,18 @@ impl Git {
         } else {
             LOCAL_TIMEOUT
         };
+        // Written while the output is read, so neither side blocks on a full pipe.
+        let stdin = child.stdin.take().zip(opts.stdin);
+        let feed = async move {
+            if let Some((mut pipe, data)) = stdin {
+                // If Git stops reading early, its exit code and stderr say why.
+                let _ = pipe.write_all(&data).await;
+                let _ = pipe.shutdown().await;
+            }
+        };
+        let finish = async { tokio::join!(feed, child.wait_with_output()).1 };
         let result = tokio::select! {
-            out = child.wait_with_output() => out.map_err(|e| git_err(e.to_string())),
+            out = finish => out.map_err(|e| git_err(e.to_string())),
             _ = rx, if opts.network => Err(AppError::Cancelled),
             _ = tokio::time::sleep(timeout) => Err(git_err(format!(
                 "git {} took longer than {} s and was stopped.",
@@ -209,6 +226,22 @@ impl Git {
 
     async fn local(&self, cwd: &Path, args: &[&str]) -> AppResult<Output> {
         self.run(cwd, args, RunOpts::default()).await
+    }
+
+    /// Runs a command on `paths`, passed through standard input: Windows limits
+    /// a command line to 32,767 characters, which a few hundred paths exceed.
+    /// With no paths nothing runs (`add -A` would otherwise stage everything).
+    async fn local_on_paths(&self, cwd: &Path, args: &[&str], paths: &[String]) -> AppResult<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let mut args = args.to_vec();
+        args.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+        let opts = RunOpts {
+            stdin: Some(paths.join("\0").into_bytes()),
+            ..Default::default()
+        };
+        self.run(cwd, &args, opts).await.map(|_| ())
     }
 
     pub async fn version(&self) -> AppResult<(u32, u32, u32)> {
@@ -314,13 +347,12 @@ impl Git {
     }
 
     pub async fn stage(&self, root: &Path, paths: &[String]) -> AppResult<()> {
-        let mut args = vec!["add", "-A", "--"];
-        args.extend(paths.iter().map(String::as_str));
-        self.local(root, &args).await.map(|_| ())
+        self.local_on_paths(root, &["add", "-A"], paths).await
     }
 
     pub async fn unstage(&self, root: &Path, paths: &[String]) -> AppResult<()> {
-        // `restore --staged` needs a HEAD; before the first commit use `rm --cached`.
+        // `restore --staged` needs a HEAD; before the first commit use `reset`
+        // (`rm --cached` can't read paths from stdin before Git 2.26).
         let has_head = self
             .run(
                 root,
@@ -333,13 +365,12 @@ impl Git {
             .await?
             .code
             == 0;
-        let mut args: Vec<&str> = if has_head {
-            vec!["restore", "--staged", "--"]
+        let args: &[&str] = if has_head {
+            &["restore", "--staged"]
         } else {
-            vec!["rm", "--cached", "-q", "-r", "--"]
+            &["reset", "-q"]
         };
-        args.extend(paths.iter().map(String::as_str));
-        self.local(root, &args).await.map(|_| ())
+        self.local_on_paths(root, args, paths).await
     }
 
     /// Discards unstaged changes. Tracked files are restored from the index;
@@ -350,11 +381,8 @@ impl Git {
         tracked: &[String],
         untracked: &[String],
     ) -> AppResult<()> {
-        if !tracked.is_empty() {
-            let mut args = vec!["restore", "--worktree", "--"];
-            args.extend(tracked.iter().map(String::as_str));
-            self.local(root, &args).await?;
-        }
+        self.local_on_paths(root, &["restore", "--worktree"], tracked)
+            .await?;
         for path in untracked {
             let full = safe_join(root, path)?;
             crate::items::move_to_trash(&full)?;
@@ -1610,6 +1638,54 @@ u UU N... 100644 100644 100644 100644 a b c conflict.json\0\
         assert_eq!(log.len(), 1);
         assert_eq!(log[0].subject, "Add a");
         assert!(g.discard(&root, &[], &["../escape".into()]).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn many_paths_exceed_the_command_line_limit() {
+        let (_d, g, root) = repo().await;
+        let dir = format!("collections/{}", "Long folder name ".repeat(3).trim());
+        fs::create_dir_all(root.join(&dir)).unwrap();
+        // Brackets and non-ASCII names: paths stay literal, also through stdin.
+        let paths: Vec<String> = (0..600)
+            .map(|i| format!("{dir}/Request é [{i}].request.json"))
+            .collect();
+        assert!(paths.iter().map(String::len).sum::<usize>() > 40_000);
+        for p in &paths {
+            fs::write(root.join(p), "1\n").unwrap();
+        }
+        fs::write(root.join("other.json"), "1\n").unwrap();
+        let staged = async || {
+            let files = g.status(&root, None).await.unwrap().files;
+            files
+                .iter()
+                .filter(|f| !f.untracked && f.index != '.')
+                .count()
+        };
+
+        g.stage(&root, &[]).await.unwrap();
+        assert_eq!(staged().await, 0, "no paths stages nothing");
+        g.stage(&root, &paths).await.unwrap();
+        assert_eq!(staged().await, paths.len());
+        g.unstage(&root, &paths).await.unwrap(); // before first commit
+        assert_eq!(staged().await, 0);
+        g.stage(&root, &paths).await.unwrap();
+        g.commit(&root, "Add all").await.unwrap();
+
+        for p in &paths {
+            fs::write(root.join(p), "2\n").unwrap();
+        }
+        g.stage(&root, &paths).await.unwrap();
+        assert_eq!(staged().await, paths.len());
+        g.unstage(&root, &paths).await.unwrap(); // after first commit
+        assert_eq!(staged().await, 0);
+        g.discard(&root, &paths, &[]).await.unwrap();
+        assert_eq!(fs::read_to_string(root.join(&paths[0])).unwrap(), "1\n");
+        // Only the untracked file is left.
+        assert_eq!(g.status(&root, None).await.unwrap().files.len(), 1);
+
+        // Git's own errors still come through.
+        let err = g.stage(&root, &["missing.json".into()]).await.unwrap_err();
+        assert!(err.to_string().contains("did not match"), "{err}");
     }
 
     #[tokio::test]

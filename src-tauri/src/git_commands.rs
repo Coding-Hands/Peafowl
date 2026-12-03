@@ -272,7 +272,8 @@ pub async fn git_commit(
             .map(|f| f.path)
             .collect();
         for path in staged {
-            let content = if path.ends_with(".json") {
+            // One Git process per file, so only for files whose content is checked.
+            let content = if secret_scan::reads_content(&path) {
                 git.staged_content(&root, &path).await.ok()
             } else {
                 None
