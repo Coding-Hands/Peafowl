@@ -3164,7 +3164,7 @@ dependencies = [
 name = "peafowl"
 version = "0.3.2"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "csv",
  "futures-util",
  "getrandom 0.3.4",
