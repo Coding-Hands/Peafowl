@@ -7,6 +7,13 @@ its release notes, on the GitHub release and in the in-app updater.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-03
+
+### Changed
+
+- The macOS app is now signed with a Developer ID certificate and notarized
+  by Apple.
+
 ## [0.3.1] - 2026-12-03
 
 ### Fixed
@@ -160,7 +167,8 @@ First public beta.
   version in Settings, and a **Report an issue** button in Settings that
   opens the GitHub issue tracker.
 
-[Unreleased]: https://github.com/Coding-Hands/Peafowl/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/Coding-Hands/Peafowl/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/Coding-Hands/Peafowl/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/Coding-Hands/Peafowl/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Coding-Hands/Peafowl/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Coding-Hands/Peafowl/compare/v0.1.0...v0.2.0
