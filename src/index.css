@@ -37,7 +37,8 @@
   --ok: #1a7f37;
   --info: #0b62c4;
   --selection: #e4dbff;
-  --active-line: #f3f5f8;
+  --selection-match: rgb(124 58 237 / 0.13);
+  --active-line: rgb(28 48 88 / 0.05); /* translucent: the editor selection is drawn beneath it */
   --search-match: #ffe58f;
   --syn-key: #0b5cad;
   --syn-string: #a3311b;
@@ -64,7 +65,8 @@
   --ok: #4cc38a;
   --info: #6aa8ff;
   --selection: #3d2f6b;
-  --active-line: #1d2126;
+  --selection-match: rgb(167 139 250 / 0.16);
+  --active-line: rgb(255 255 255 / 0.03);
   --search-match: #5c4a12;
   --syn-key: #7cb7ff;
   --syn-string: #e9a57a;
