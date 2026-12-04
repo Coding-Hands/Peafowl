@@ -5,14 +5,14 @@ import { SuggestInput } from "./SuggestInput";
 
 const SUGGESTIONS = ["Accept", "Content-Type", "Connection", "User-Agent"];
 
-function Harness({ initial = "" }: { initial?: string }) {
+function Harness({ initial = "", suggestions = SUGGESTIONS }: { initial?: string; suggestions?: string[] }) {
   const [value, setValue] = useState(initial);
   return (
     <SuggestInput
       variables={false}
       value={value}
       onChange={setValue}
-      suggestions={SUGGESTIONS}
+      suggestions={suggestions}
       listLabel="Header suggestions"
       aria-label="Header"
     />
@@ -61,6 +61,34 @@ describe("SuggestInput", () => {
     fireEvent.keyDown(input(), { key: "ArrowDown" });
     expect(shown()).toHaveLength(4);
     fireEvent.keyDown(input(), { key: "Escape" });
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+
+  it("keeps an exact match on Enter instead of a longer suggestion", () => {
+    render(<Harness suggestions={["gzip, deflate, br", "gzip", "identity"]} />);
+    fireEvent.change(input(), { target: { value: "gzip" } });
+    expect(shown()).toEqual(["gzip, deflate, br", "gzip"]);
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(input()).toHaveValue("gzip");
+  });
+
+  it("keeps focus in the input when the list itself is pressed (scrollbar, padding)", () => {
+    render(<Harness />);
+    fireEvent.click(input());
+    expect(fireEvent.mouseDown(screen.getByRole("listbox"))).toBe(false); // default prevented
+  });
+
+  it("closes when a container of the input scrolls, not when something else does", () => {
+    render(
+      <div data-testid="pane">
+        <Harness />
+        <div data-testid="other" />
+      </div>,
+    );
+    fireEvent.click(input());
+    fireEvent.scroll(screen.getByTestId("other"));
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    fireEvent.scroll(screen.getByTestId("pane"));
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
   });
 });

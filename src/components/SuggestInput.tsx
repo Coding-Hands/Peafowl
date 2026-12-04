@@ -51,8 +51,11 @@ export function SuggestInput({
   const list = useRef<HTMLUListElement>(null);
   const listId = useId();
 
-  const needle = value.trim().toLowerCase();
-  const options = typed && needle ? suggestions.filter((s) => s.toLowerCase().includes(needle)) : suggestions;
+  const matching = (text: string) => {
+    const needle = text.trim().toLowerCase();
+    return needle ? suggestions.filter((s) => s.toLowerCase().includes(needle)) : suggestions;
+  };
+  const options = typed ? matching(value) : suggestions;
   const showing = open && options.length > 0;
 
   const input = () => wrapper.current?.querySelector("input") ?? null;
@@ -84,19 +87,28 @@ export function SuggestInput({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoOpen]);
 
-  // Close when something other than the list or the input scrolls (the anchor would move).
+  // While open: close when a container of the input scrolls (other scrolling,
+  // such as a streaming response pane, leaves it alone), and follow the input
+  // when the layout moves it (window resize, a dragged panel divider).
   useEffect(() => {
     if (!showing) return;
     const onScroll = (e: Event) => {
       const t = e.target;
-      if (t instanceof Node && (list.current?.contains(t) || wrapper.current?.contains(t))) return;
-      close();
+      if (t instanceof Node && wrapper.current && t !== wrapper.current && t.contains(wrapper.current)) close();
     };
+    let last = wrapper.current?.getBoundingClientRect();
+    let frame = requestAnimationFrame(function follow() {
+      const r = wrapper.current?.getBoundingClientRect();
+      if (r && last && (r.left !== last.left || r.top !== last.top || r.width !== last.width || r.height !== last.height)) {
+        setAnchor(r);
+      }
+      last = r;
+      frame = requestAnimationFrame(follow);
+    });
     window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", close);
     return () => {
+      cancelAnimationFrame(frame);
       window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", close);
     };
   }, [showing]);
 
@@ -132,9 +144,13 @@ export function SuggestInput({
         autoComplete="off"
         className={cn(className, suggestions.length > 0 && "pr-5")}
         onChange={(e) => {
-          onChange(e.target.value);
+          const text = e.target.value;
+          onChange(text);
           setTyped(true);
-          setActive(0);
+          // Highlight an exact match, so Enter keeps what was typed
+          // (typing "gzip" must not pick "gzip, deflate, br").
+          const exact = text.trim().toLowerCase();
+          setActive(Math.max(0, matching(text).findIndex((s) => s.toLowerCase() === exact)));
           measure();
           setOpen(true);
         }}
@@ -199,6 +215,8 @@ export function SuggestInput({
             role="listbox"
             aria-label={listLabel}
             style={position}
+            // Keep focus in the input when the list's scrollbar or padding is pressed.
+            onMouseDown={(e) => e.preventDefault()}
             className="fixed z-50 max-h-60 overflow-auto rounded-md border border-line bg-raised p-1 shadow-lg"
           >
             {options.map((option, i) => (

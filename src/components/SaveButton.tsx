@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ChevronDown, Loader2, Save } from "lucide-react";
 import { cn, shortcutLabel } from "../lib/utils";
 import { useGit } from "../store/git";
@@ -31,6 +31,9 @@ export function SaveButton({
   const gitBusy = useGit((s) => s.busy !== null);
   const saveAndCommit = useGit((s) => s.saveAndCommit);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  // The menu closes itself on any outside mousedown, the arrow included; this
+  // keeps the click that follows from opening it again.
+  const closedByArrow = useRef(false);
 
   const save = (
     <Button
@@ -66,7 +69,14 @@ export function SaveButton({
         aria-expanded={!!menu}
         title="Save and commit"
         disabled={saving || blocked}
+        onMouseDown={() => {
+          closedByArrow.current = menu !== null;
+        }}
         onClick={(e) => {
+          if (closedByArrow.current) {
+            closedByArrow.current = false;
+            return;
+          }
           const r = e.currentTarget.getBoundingClientRect();
           setMenu({ x: r.right - 208, y: r.bottom + 2 });
         }}

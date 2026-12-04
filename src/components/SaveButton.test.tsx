@@ -48,4 +48,17 @@ describe("SaveButton", () => {
     fireEvent.click(screen.getByRole("button", { name: "More save actions" }));
     expect(screen.getByRole("menuitem", { name: /Save and commit/ })).toHaveAttribute("aria-disabled", "true");
   });
+
+  it("closes its menu when the arrow is clicked again", () => {
+    useGit.setState({ overview: inRepo });
+    render(<SaveButton dirty saving={false} onSave={onSave} title="Save" />);
+    const arrow = screen.getByRole("button", { name: "More save actions" });
+    fireEvent.mouseDown(arrow);
+    fireEvent.click(arrow);
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    fireEvent.mouseDown(arrow);
+    fireEvent.click(arrow);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(arrow).toHaveAttribute("aria-expanded", "false");
+  });
 });
