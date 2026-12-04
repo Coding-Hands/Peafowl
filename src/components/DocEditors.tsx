@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Check, Eye, EyeOff, Loader2, Lock, LockOpen, Save, Trash2, TriangleExclamationPoint } from "lucide-react";
+import { headerNameSuggestions, headerValueSuggestions } from "../lib/headers";
 import { ipc, toAppError } from "../lib/ipc";
 import type { ContainerDoc, WorkspaceDoc } from "../lib/types";
 import { cn, shortcutLabel } from "../lib/utils";
@@ -130,7 +131,14 @@ export function ContainerEditor({ tab }: { tab: Tab }) {
             label="Headers"
             hint={`Sent with every request in this ${kind}. A folder or request can replace a header by defining one with the same name.`}
           >
-            <KeyValueTable label="Inherited headers" keyPlaceholder="Header" rows={draft.headers} onChange={(headers) => set((d) => ({ ...d, headers }))} />
+            <KeyValueTable
+              label="Inherited headers"
+              keyPlaceholder="Header"
+              keySuggestions={headerNameSuggestions()}
+              valueSuggestions={headerValueSuggestions}
+              rows={draft.headers}
+              onChange={(headers) => set((d) => ({ ...d, headers }))}
+            />
           </Field>
           <Field
             label="Authentication"

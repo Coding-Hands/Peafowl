@@ -3,6 +3,7 @@ import { ArrowLeft, Loader2, Pencil, Save, Trash2 } from "lucide-react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { changeBodyType, statusTone } from "../lib/http";
 import { exampleRequest, followsRequest } from "../lib/examples";
+import { headerNameSuggestions, headerValueSuggestions } from "../lib/headers";
 import type { Body, ExampleResponse, RequestExample } from "../lib/types";
 import { cn, shortcutLabel } from "../lib/utils";
 import { useApp } from "../store/app";
@@ -175,6 +176,8 @@ function ExampleRequestEditor({
               label="Example request headers"
               rows={req.headers}
               keyPlaceholder="Header"
+              keySuggestions={headerNameSuggestions()}
+              valueSuggestions={headerValueSuggestions}
               onChange={(headers) => onChange((x) => ({ ...x, headers }))}
             />
           </div>

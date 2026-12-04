@@ -13,6 +13,7 @@ import {
   splitUrl,
   variablesIn,
 } from "../lib/http";
+import { headerNameSuggestions, headerValueSuggestions } from "../lib/headers";
 import { pickFile } from "../lib/ipc";
 import { looksLikeCurl, parseCurl } from "../interop/curl";
 import type { Body, BodyType, RequestDoc, RequestExample, RequestSettings } from "../lib/types";
@@ -130,6 +131,8 @@ export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Edit
               label="Headers"
               rows={draft.headers}
               keyPlaceholder="Header"
+              keySuggestions={headerNameSuggestions()}
+              valueSuggestions={headerValueSuggestions}
               onChange={(headers) => set((d) => ({ ...d, headers }))}
             />
             <InheritedHeaders editor={editor} />
