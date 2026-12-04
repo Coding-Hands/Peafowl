@@ -7,6 +7,17 @@ its release notes, on the GitHub release and in the in-app updater.
 
 ## [Unreleased]
 
+### Added
+
+- **Header suggestions:** header names offer a list of common request
+  headers, and the value field offers typical values for the chosen header
+  (for example `application/json` for Content-Type). Any other name or
+  value can still be typed.
+- **Save and commit button:** the Save button of a request, collection,
+  folder, environment or workspace settings has a menu with **Save and
+  commit…** when the workspace is in a Git repository. It works when
+  everything is already saved, too, to commit that file.
+
 ## [0.3.2] - 2026-12-03
 
 ### Changed

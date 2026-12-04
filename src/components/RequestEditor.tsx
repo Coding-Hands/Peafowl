@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Code2, FileUp, Loader2, Plug, Save, Send, Square, TriangleExclamationPoint, Unplug, X } from "lucide-react";
+import { Code2, FileUp, Loader2, Plug, Send, Square, TriangleExclamationPoint, Unplug, X } from "lucide-react";
 import {
   DEFAULT_TIMEOUT_MS,
   changeBodyType,
@@ -25,6 +25,7 @@ import { AuthEditor } from "./AuthEditor";
 import { AUTH_LABELS } from "../lib/auth";
 import { KeyValueTable } from "./KeyValueTable";
 import { MethodPicker } from "./MethodPicker";
+import { SaveButton } from "./SaveButton";
 import { ScriptsSection } from "./ScriptsEditor";
 import { VariablesTable, variableProblems } from "./VariablesTable";
 import { Button, IconButton } from "./ui";
@@ -274,14 +275,12 @@ function RequestBar({ tabKey, editor }: { tabKey: string; editor: Editor }) {
         </Button>
       )}
       {editor.filePath && (
-        <Button
-          onClick={saveActive}
-          disabled={!dirty || editor.saving}
+        <SaveButton
+          dirty={dirty}
+          saving={editor.saving}
+          onSave={saveActive}
           title={`Save to ${editor.filePath} (${shortcutLabel("Mod+S")})`}
-        >
-          {editor.saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
-          {dirty ? "Save" : "Saved"}
-        </Button>
+        />
       )}
       {!ws && (
         <IconButton label="Generate code" onClick={() => setSnippetOpen(true)} className="size-8">

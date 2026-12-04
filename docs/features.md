@@ -22,7 +22,8 @@ workspace, see the [workspace format](workspace-format.md).
   don't apply. TLS uses the operating system's trusted certificates, and the
   system proxy is used automatically.
 - Any HTTP method, including custom ones. Query parameters (kept in sync with
-  the URL), headers that can be switched off individually, and JSON, XML,
+  the URL), headers that can be switched off individually (with suggested
+  common header names and values), and JSON, XML,
   text, URL-encoded form, multipart (with files) and binary-file bodies.
 - Per-request timeout (default 30 s), redirect following and certificate
   verification, with a clear warning when verification is off.
@@ -147,7 +148,8 @@ workspace, see the [workspace format](workspace-format.md).
     are set aside, pulled over and put back.
   - Optionally (Settings), new commits are pulled automatically, but only
     when nothing can be lost: no uncommitted, unpushed or unsaved changes.
-- Save and commit (`Mod+Shift+S` or the palette): saves the open request,
+- Save and commit (`Mod+Shift+S`, the palette, or the menu on the Save
+  button): saves the open request,
   collection, folder, environment or workspace settings, then offers to
   commit just the files that save changed, with a suggested message. Files
   already staged are committed too, and the dialog says how many. **Commit

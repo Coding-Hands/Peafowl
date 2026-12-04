@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Check, Eye, EyeOff, Loader2, Lock, LockOpen, Save, Trash2, TriangleExclamationPoint } from "lucide-react";
+import { Check, Eye, EyeOff, Lock, LockOpen, Trash2, TriangleExclamationPoint } from "lucide-react";
 import { headerNameSuggestions, headerValueSuggestions } from "../lib/headers";
 import { ipc, toAppError } from "../lib/ipc";
 import type { ContainerDoc, WorkspaceDoc } from "../lib/types";
@@ -8,6 +8,7 @@ import { selectTrusted, selectedEnvironment, useApp, nodeForPath, type Tab } fro
 import { isDocDirty, useDocs, type DocEditor, type EnvDraft, type EnvRow } from "../store/docs";
 import { AuthEditor } from "./AuthEditor";
 import { KeyValueTable } from "./KeyValueTable";
+import { SaveButton } from "./SaveButton";
 import { VariablesTable, variableProblems } from "./VariablesTable";
 import { Button, IconButton } from "./ui";
 
@@ -60,15 +61,14 @@ function Shell({
           {subtitle && <p className="truncate text-xs text-muted">{subtitle}</p>}
         </div>
         {actions}
-        <Button
+        <SaveButton
           variant={dirty ? "primary" : "secondary"}
-          onClick={() => saveTab(tab.key)}
-          disabled={!dirty || doc.saving || !!problem}
+          dirty={dirty}
+          saving={doc.saving}
+          blocked={!!problem}
+          onSave={() => void saveTab(tab.key)}
           title={`Save (${shortcutLabel("Mod+S")})`}
-        >
-          {doc.saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
-          {dirty ? "Save" : "Saved"}
-        </Button>
+        />
       </div>
       {(problem || doc.saveError) && (
         <p role="alert" className="flex shrink-0 items-center gap-1.5 border-b border-line bg-surface px-4 py-1.5 text-xs text-danger">

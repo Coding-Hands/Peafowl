@@ -3,7 +3,7 @@ import { X } from "lucide-react";
 import { releaseStageLabel } from "../lib/release";
 import { cn } from "../lib/utils";
 
-type ButtonVariant = "primary" | "secondary" | "ghost";
+export type ButtonVariant = "primary" | "secondary" | "ghost";
 
 export function Button({
   variant = "secondary",
