@@ -1,7 +1,9 @@
+import { useState } from "react";
 import { FileUp, Trash2 } from "lucide-react";
 import { pickFile } from "../lib/ipc";
 import type { MultipartField } from "../lib/types";
 import { cn } from "../lib/utils";
+import { SuggestInput } from "./SuggestInput";
 import { IconButton } from "./ui";
 import { VarInput } from "./VarInput";
 
@@ -23,6 +25,8 @@ export function KeyValueTable({
   keyPlaceholder = "Key",
   valuePlaceholder = "Value",
   variables = true,
+  keySuggestions,
+  valueSuggestions,
 }: {
   rows: Row[];
   onChange: (rows: Row[]) => void;
@@ -34,8 +38,14 @@ export function KeyValueTable({
   valuePlaceholder?: string;
   /** Highlight `{{variable}}` references (in a request editor, with details on hover). */
   variables?: boolean;
+  /** Offer these keys in a dropdown (any other key can still be typed). */
+  keySuggestions?: readonly string[];
+  /** Offer typical values for a row's key in a dropdown. */
+  valueSuggestions?: (key: string) => readonly string[];
 }) {
   const TextInput = variables ? VarInput : "input";
+  // The row whose value list opens after its key was picked from the list.
+  const [openValueRow, setOpenValueRow] = useState<number | null>(null);
   const display = [...rows, { key: "", value: "" } as Row];
 
   const updateRow = (index: number, change: Partial<Row>) => {
@@ -78,14 +88,31 @@ export function KeyValueTable({
                 </td>
               )}
               <td className="py-0.5 pr-1">
-                <TextInput
-                  value={row.key}
-                  placeholder={ghost ? `Add ${keyPlaceholder.toLowerCase()}` : keyPlaceholder}
-                  aria-label={`${keyPlaceholder} ${i + 1}`}
-                  onChange={(e) => updateRow(i, { key: e.target.value })}
-                  className={inputClass}
-                  spellCheck={false}
-                />
+                {keySuggestions ? (
+                  <SuggestInput
+                    variables={variables}
+                    suggestions={keySuggestions}
+                    listLabel={`${keyPlaceholder} suggestions`}
+                    value={row.key}
+                    placeholder={ghost ? `Add ${keyPlaceholder.toLowerCase()}` : keyPlaceholder}
+                    aria-label={`${keyPlaceholder} ${i + 1}`}
+                    onChange={(key) => updateRow(i, { key })}
+                    onPick={(key) => {
+                      if (!isFile && !row.value && valueSuggestions?.(key).length) setOpenValueRow(i);
+                    }}
+                    className={inputClass}
+                    spellCheck={false}
+                  />
+                ) : (
+                  <TextInput
+                    value={row.key}
+                    placeholder={ghost ? `Add ${keyPlaceholder.toLowerCase()}` : keyPlaceholder}
+                    aria-label={`${keyPlaceholder} ${i + 1}`}
+                    onChange={(e) => updateRow(i, { key: e.target.value })}
+                    className={inputClass}
+                    spellCheck={false}
+                  />
+                )}
               </td>
               {withFiles && (
                 <td className="py-0.5 pr-1">
@@ -120,6 +147,20 @@ export function KeyValueTable({
                       {row.value || "Choose file…"}
                     </span>
                   </button>
+                ) : valueSuggestions ? (
+                  <SuggestInput
+                    variables={variables}
+                    suggestions={valueSuggestions(row.key)}
+                    listLabel={`${row.key.trim() || valuePlaceholder} values`}
+                    value={row.value}
+                    placeholder={valuePlaceholder}
+                    aria-label={`${valuePlaceholder} ${i + 1}`}
+                    onChange={(value) => updateRow(i, { value })}
+                    autoOpen={openValueRow === i}
+                    onAutoOpened={() => setOpenValueRow(null)}
+                    className={inputClass}
+                    spellCheck={false}
+                  />
                 ) : (
                   <TextInput
                     value={row.value}
