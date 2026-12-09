@@ -2,7 +2,19 @@
   "name": "peafowl",
   "private": true,
   "version": "0.4.0",
-  "description": "Open-source, local-first API client that keeps your collections in Git",
+  "description": "Open-source, local-first Postman alternative that keeps your API collections in Git",
+  "keywords": [
+    "api-client",
+    "postman-alternative",
+    "rest-client",
+    "http-client",
+    "graphql",
+    "websocket",
+    "openapi",
+    "git",
+    "local-first",
+    "tauri"
+  ],
   "license": "MIT",
   "homepage": "https://peafowl.dev",
   "repository": {

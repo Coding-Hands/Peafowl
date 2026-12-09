@@ -8,6 +8,9 @@
 - [Workspace format](workspace-format.md): the files Peafowl reads and writes
 - [Scripting API](scripting.md): pre-request and post-response scripts, tests
 - [Import and export](import-export.md): OpenAPI, Postman, Bruno and cURL
+- [Migrating from Postman](migrating-from-postman.md): move collections,
+  environments and scripts into a Git workspace
+- [Comparison](comparison.md): Peafowl next to Postman, Insomnia and Bruno
 - [Protocols](protocols.md): GraphQL, WebSocket and server-sent events
 - [Security model](security.md): secrets, trust, sandboxing and privacy
 

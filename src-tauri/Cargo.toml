@@ -1,7 +1,8 @@
 [package]
 name = "peafowl"
 version = "0.4.0"
-description = "Open-source, local-first API client that keeps your collections in Git"
+description = "Open-source, local-first Postman alternative that keeps your API collections in Git"
+keywords = ["api-client", "postman-alternative", "rest-client", "http-client", "git"]
 authors = ["Peafowl contributors"]
 license = "MIT"
 homepage = "https://peafowl.dev"
