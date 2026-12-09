@@ -31,7 +31,7 @@ tauri-plugin-window-state = "2"
 thiserror = "2"
 uuid = { version = "1.29", features = ["v7", "serde"] }
 reqwest = { version = "0.13", features = ["multipart", "stream", "gzip", "brotli", "deflate", "zstd"] }
-tokio-tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7"
 futures-util = "0.3"
