@@ -5,7 +5,7 @@
 <h1 align="center">Peafowl</h1>
 
 <p align="center">
-  <strong>An open-source, local-first API client where requests are files you review in pull requests.</strong>
+  <strong>An open-source, local-first Postman alternative where requests are files you review in pull requests.</strong>
 </p>
 
 <p align="center">
@@ -45,6 +45,14 @@ changes in pull requests. No account, cloud sync or subscription.
   an installer of about 5 MB on Windows, the system webview instead of a bundled browser, and
   requests sent from Rust, so browser CORS rules never get in the way.
 
+### Coming from Postman?
+
+Import your Postman v2.0/v2.1 collections, environments and globals; auth,
+variables, saved examples and scripts come along, and a `pm.*` shim runs
+common Postman tests. You can export back to Postman v2.1 at any time. See
+[Migrating from Postman](docs/migrating-from-postman.md) and the
+[comparison with Postman, Insomnia and Bruno](docs/comparison.md).
+
 ## Features
 
 - **Requests:** any HTTP method; JSON, XML, text, form, multipart, binary
@@ -59,8 +67,8 @@ changes in pull requests. No account, cloud sync or subscription.
 - **Scripts and tests:** JavaScript pre-request and post-response scripts in
   a sandbox, chai-style assertions, and a collection runner with data files
   and JUnit reports for CI.
-- **Import and export:** OpenAPI 3.x and Swagger 2.0, Postman v2.1, Bruno
-  and cURL. Copy any request as cURL or generate code.
+- **Import and export:** OpenAPI 3.x and Swagger 2.0, Postman collections
+  (v2.0/v2.1) and environments, Bruno and cURL. Copy any request as cURL or generate code.
 - **Git:** status, diffs, staging, commits, branches, fetch, pull and push,
   using your installed Git and its credentials.
 - **Comfortable to use:** command palette, keyboard shortcuts, light and

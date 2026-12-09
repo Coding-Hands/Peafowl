@@ -42,8 +42,8 @@
     "copyright": "Copyright © 2026 Peafowl contributors",
     "category": "DeveloperTool",
     "license": "MIT",
-    "shortDescription": "Open-source, local-first, Git-powered API client",
-    "longDescription": "An open-source desktop API client. Collections are plain files designed to live in Git, so teams collaborate with the Git hosting they already use. No account or server is required.",
+    "shortDescription": "Open-source, local-first Postman alternative with collections in Git",
+    "longDescription": "An open-source desktop API client and Postman alternative. Collections are plain files designed to live in Git, so teams collaborate with the Git hosting they already use. Imports Postman, OpenAPI, Bruno and cURL. No account or server is required.",
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
