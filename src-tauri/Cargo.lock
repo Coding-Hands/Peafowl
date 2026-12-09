@@ -3176,7 +3176,7 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
