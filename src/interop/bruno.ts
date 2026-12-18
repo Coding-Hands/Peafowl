@@ -6,6 +6,7 @@
 
 import type { Auth, Body, KeyValue, MultipartField, OAuth2Config, RequestDoc, RequestExample, Variable } from "../lib/types";
 import { bodyFromText, bodyText, exampleRequest, uniqueName } from "../lib/examples";
+import { insertDisabled } from "../lib/http";
 import {
   type CollectionPlan,
   type ExportData,
@@ -396,8 +397,9 @@ function importRequestFile(path: string, source: string, notes: Notes): { reques
       if (!r.variables.some((v) => v.name === n)) r.variables.push({ name: n, value: pathParams.find((p) => p.key === n)?.value ?? "" });
       return `${slash}{{${n}}}`;
     }) + (q === -1 ? "" : url.slice(q));
-  if (dict(blocks, "params:query").some((p) => !p.enabled)) notes.add("Disabled query parameters aren't supported and were dropped");
   r.url = url;
+  const disabledParams = dict(blocks, "params:query").flatMap((p, index) => (p.enabled ? [] : [{ key: p.key, value: p.value, index }]));
+  if (disabledParams.length) r.disabledParams = disabledParams;
   r.headers = kv(dict(blocks, "headers"));
   r.body = importBody(get(methodBlock.pairs, "body"), blocks, notes);
   r.auth = importAuth(get(methodBlock.pairs, "auth"), blocks, notes, name);
@@ -507,6 +509,9 @@ function importExample(source: string, r: PlanRequest, notes: Notes): RequestExa
     if (method) ex.method = method.toUpperCase();
     const url = section.values.get("url");
     if (url !== undefined) ex.url = url.replace(/(\/):([A-Za-z_][\w.-]*)/g, "$1{{$2}}");
+    if (dict(blocks, "params:query").some((p) => !p.enabled)) {
+      notes.add("Disabled query parameters of saved examples were dropped (examples store what was sent)");
+    }
     ex.headers = kv(dict(blocks, "headers"));
     ex.body = importBody(section.values.get("mode") ?? "none", blocks, notes);
   }
@@ -785,7 +790,7 @@ function exampleBru(doc: RequestDoc, ex: RequestExample, notes: Notes): string {
 function requestBru(doc: RequestDoc, seq: number, notes: Notes): string {
   const { url, query, pathVars } = brunoUrl(doc.url, doc.variables);
   const otherVars = doc.variables.filter((v) => !pathVars.includes(v));
-  const queryPairs: BruPair[] = query.startsWith("?")
+  const sentPairs: BruPair[] = query.startsWith("?")
     ? query
         .slice(1)
         .split("#")[0]
@@ -796,6 +801,11 @@ function requestBru(doc: RequestDoc, seq: number, notes: Notes): string {
           return { key: eq === -1 ? pair : pair.slice(0, eq), value: eq === -1 ? "" : pair.slice(eq + 1), enabled: true };
         })
     : [];
+  const queryPairs = insertDisabled<BruPair>(
+    sentPairs,
+    doc.disabledParams.filter((p) => p.key.trim()),
+    ({ key, value }) => ({ key, value, enabled: false }),
+  );
   const body = bodyBlocks(doc.body);
   const auth = authBlocks(doc.auth, notes);
   const method = doc.method.toLowerCase();

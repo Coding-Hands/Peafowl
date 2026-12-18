@@ -2,12 +2,13 @@ import { useMemo, useState } from "react";
 import { Code2, FileUp, Loader2, Plug, Send, Square, TriangleExclamationPoint, Unplug, X } from "lucide-react";
 import {
   DEFAULT_TIMEOUT_MS,
+  applyParamRows,
   changeBodyType,
   defaultContentType,
   formatJson,
   hasHeader,
   isEnabled,
-  joinUrl,
+  paramRows,
   previewResolve,
   requestScopeVariables,
   splitUrl,
@@ -39,7 +40,7 @@ export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Edit
   const draft = editor.draft;
   const set = (recipe: (d: RequestDoc) => RequestDoc) => update(tabKey, recipe);
 
-  const params = splitUrl(draft.url).params;
+  const sentParams = splitUrl(draft.url).params.length;
   const enabledHeaders = draft.headers.filter((h) => h.enabled !== false && h.key).length;
   const settingsChanged = Object.keys(draft.settings).length > 0;
   const ws = draft.protocol === "websocket";
@@ -55,7 +56,7 @@ export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Edit
     [inspected, draft.variables, tabKey, environment],
   );
   const sections: { id: Section; label: string; badge?: string }[] = [
-    { id: "params", label: "Params", badge: params.length ? String(params.length) : undefined },
+    { id: "params", label: "Params", badge: sentParams ? String(sentParams) : undefined },
     {
       id: "headers",
       label: "Headers",
@@ -117,12 +118,12 @@ export function RequestEditor({ tabKey, editor }: { tabKey: string; editor: Edit
           <div className="p-3">
             <KeyValueTable
               label="Query parameters"
-              rows={params}
-              allowDisable={false}
-              onChange={(rows) => set((d) => ({ ...d, url: joinUrl({ ...splitUrl(d.url), params: rows }) }))}
+              rows={paramRows(draft.url, draft.disabledParams)}
+              onChange={(rows) => set((d) => ({ ...d, ...applyParamRows(d.url, rows) }))}
             />
             <p className="mt-2 text-xs text-muted">
               Parameters are part of the URL and are written exactly as shown (encode special characters yourself).
+              Unticked ones are kept with the request but not sent.
             </p>
           </div>
         )}

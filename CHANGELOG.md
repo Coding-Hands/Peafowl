@@ -7,6 +7,14 @@ its release notes, on the GitHub release and in the in-app updater.
 
 ## [Unreleased]
 
+### Added
+
+- **Switch query parameters off:** each row in the Params tab has a
+  checkbox, as headers do. An unticked parameter leaves the URL and isn't
+  sent, but keeps its place in the table and is saved with the request.
+  Parameters disabled in Postman or Bruno now stay disabled on import, and
+  on export, instead of being dropped.
+
 ## [0.4.0] - 2026-12-07
 
 ### Added

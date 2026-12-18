@@ -40,8 +40,8 @@ import. The import report lists anything that was changed or left out.
 
 What carries over:
 
-- Folders and their order; method, URL, headers (disabled ones stay
-  disabled), path and query parameters.
+- Folders and their order; method, URL, path parameters, headers and query
+  parameters (disabled ones stay disabled).
 - All body types: raw JSON, XML and text, URL-encoded, form-data and binary
   files.
 - Auth: Basic, Bearer, API key and OAuth 2.0 (client credentials and
@@ -58,7 +58,6 @@ What doesn't carry over yet:
 
 - Dynamic variables such as `{{$guid}}` and `{{$timestamp}}`. Replace them
   with a pre-request script that sets a variable.
-- Disabled query parameters.
 - Digest, AWS Signature, NTLM and OAuth 1.0 auth, and the OAuth 2.0 password
   and implicit grants.
 - Collection- and folder-level scripts. They're kept in the files'

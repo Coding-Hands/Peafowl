@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyParamRows,
   changeBodyType,
   emptyRequest,
   formatBytes,
   formatJson,
   joinUrl,
   languageFor,
+  paramRows,
   parseSetCookie,
   previewResolve,
   remapPath,
@@ -41,6 +43,52 @@ describe("splitUrl / joinUrl", () => {
     parts.params = [...parts.params, { key: "two", value: "2" }, { key: "", value: "" }];
     expect(joinUrl(parts)).toBe("https://x/a?one=1&two=2#frag");
     expect(joinUrl({ ...parts, params: [] })).toBe("https://x/a#frag");
+  });
+});
+
+describe("paramRows / applyParamRows", () => {
+  const url = "{{base}}/orders?search=Cash&payment_type[]=100&payment_type[]=101&q={{term}}#top";
+  /** Sets row `i`'s checkbox the way the Params table does. */
+  const toggle = (r: ReturnType<typeof applyParamRows>, i: number, on: boolean) =>
+    applyParamRows(r.url, paramRows(r.url, r.disabledParams).map((p, n) => (n === i ? { ...p, enabled: on ? undefined : false } : p)));
+  const start = { url, disabledParams: [] };
+
+  it("takes a disabled parameter out of the URL but keeps its row in place", () => {
+    const off = toggle(start, 1, false);
+    expect(off).toEqual({
+      url: "{{base}}/orders?search=Cash&payment_type[]=101&q={{term}}#top",
+      disabledParams: [{ key: "payment_type[]", value: "100", index: 1 }],
+    });
+    expect(paramRows(off.url, off.disabledParams)).toEqual([
+      { key: "search", value: "Cash" },
+      { key: "payment_type[]", value: "100", enabled: false },
+      { key: "payment_type[]", value: "101" },
+      { key: "q", value: "{{term}}" },
+    ]);
+  });
+
+  it("restores the same URL when enabled again, in any order", () => {
+    let r = start as ReturnType<typeof applyParamRows>;
+    for (const i of [0, 1, 2, 3]) r = toggle(r, i, false);
+    expect(r.url).toBe("{{base}}/orders#top");
+    expect(r.disabledParams.map((p) => p.index)).toEqual([0, 1, 2, 3]);
+    for (const i of [2, 0, 3, 1]) r = toggle(r, i, true);
+    expect(r).toEqual(start);
+  });
+
+  it("keeps disabled rows when the URL is edited directly", () => {
+    const { disabledParams } = toggle(start, 2, false);
+    const keys = (u: string) => paramRows(u, disabledParams).map((p) => `${p.enabled === false ? "~" : ""}${p.key}`);
+    expect(keys("/o?a=1&b=2&c=3")).toEqual(["a", "b", "~payment_type[]", "c"]);
+    expect(keys("/o?a=1")).toEqual(["a", "~payment_type[]"]);
+    expect(keys("/o")).toEqual(["~payment_type[]"]);
+  });
+
+  it("drops blank rows before numbering the disabled ones", () => {
+    expect(applyParamRows("/o?a=1", [{ key: "", value: "" }, { key: "a", value: "1" }, { key: "b", value: "", enabled: false }])).toEqual({
+      url: "/o?a=1",
+      disabledParams: [{ key: "b", value: "", index: 1 }],
+    });
   });
 });
 

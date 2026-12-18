@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyRequest } from "../lib/http";
+import { emptyRequest, paramRows } from "../lib/http";
 import type { RequestDoc } from "../lib/types";
 import type { ExportData, PlanFolder, PlanRequest } from "./plan";
 import { scriptNotes } from "./plan";
@@ -104,6 +104,14 @@ describe("Postman import", () => {
 
   it("maps requests: path variables, headers, scripts, settings, examples", () => {
     expect(get.url).toBe("{{baseUrl}}/orders/{{orderId}}?expand=items&debug=1");
+    // A disabled parameter keeps its place among the sent ones.
+    expect(get.disabledParams).toEqual([{ key: "trace", value: "1", index: 1 }]);
+    expect(paramRows(get.url, get.disabledParams!).map((p) => [p.key, p.enabled !== false])).toEqual([
+      ["expand", true],
+      ["trace", false],
+      ["debug", true],
+    ]);
+    expect(create.disabledParams).toBeUndefined();
     expect(get.variables).toEqual([{ name: "orderId", value: "42" }]);
     expect(get.headers).toEqual([{ key: "Accept", value: "application/json" }, { key: "X-Off", value: "1", enabled: false }]);
     expect(get.auth).toEqual({ type: "inherit" });
@@ -159,7 +167,7 @@ describe("Postman import", () => {
 
   it("reports what isn't supported", () => {
     const all = [...notes, ...scriptNotes(plan)].join("\n");
-    expect(all).toMatch(/Disabled query parameters/);
+    expect(all).not.toMatch(/Disabled query parameters/);
     expect(all).toMatch(/digest authentication isn't supported/);
     expect(all).toMatch(/\{\{\$guid\}\}/);
     expect(all).toMatch(/Collection-level scripts/);
@@ -222,6 +230,7 @@ describe("Postman export", () => {
               doc: doc({
                 name: "Get order",
                 url: "{{baseUrl}}/orders/{{orderId}}?expand=items",
+                disabledParams: [{ key: "status[]", value: "4", index: 0 }, { key: "status[]", value: "5", index: 2 }],
                 headers: [{ key: "x-team", value: "mine" }],
                 variables: [{ name: "orderId", value: "42" }, { name: "other", value: "1" }],
                 scripts: { preRequest: "", postResponse: 'vars.set("id", res.json().id);\ntest("ok", () => expect(res.status).to.equal(200));' },
@@ -271,6 +280,11 @@ describe("Postman export", () => {
     expect(out.variable).toEqual([{ key: "baseUrl", value: "https://shop.test" }]);
     const get = out.item[0].item[0];
     expect(get.request.url.raw).toBe("{{baseUrl}}/orders/:orderId?expand=items");
+    expect(get.request.url.query).toEqual([
+      { key: "status[]", value: "4", disabled: true },
+      { key: "expand", value: "items" },
+      { key: "status[]", value: "5", disabled: true },
+    ]);
     expect(get.request.url.path).toEqual(["orders", ":orderId"]);
     expect(get.request.url.variable).toEqual([{ key: "orderId", value: "42" }]);
     // Collection headers are copied in unless the request overrides them.
@@ -323,6 +337,7 @@ describe("Postman export", () => {
     const get = (back.plan.items[0] as PlanFolder).items[0] as PlanRequest;
     expect(get.url).toBe("{{baseUrl}}/orders/{{orderId}}?expand=items");
     expect(get.variables).toEqual([{ name: "orderId", value: "42" }]);
+    expect(get.disabledParams).toEqual([{ key: "status[]", value: "4", index: 0 }, { key: "status[]", value: "5", index: 2 }]);
     expect(get.settings).toEqual({ followRedirects: false });
     expect(back.plan.auth).toEqual({ type: "bearer", token: "{{token}}" });
     const create = back.plan.items[1] as PlanRequest;

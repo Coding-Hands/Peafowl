@@ -276,6 +276,15 @@ function walk(folder: ExportFolder, auth: Auth, headers: KeyValue[], tag: string
   }
 }
 
+/** Query text as plain text; kept as written if it isn't valid encoding. */
+function decodeQuery(s: string): string {
+  try {
+    return decodeURIComponent(s.replace(/\+/g, " "));
+  } catch {
+    return s;
+  }
+}
+
 /** Server URL and path for a request URL; `prefix` is the leading `{{var}}`, if any. */
 function splitUrl(url: string): { prefix: string | null; origin: string | null; path: string; query: [string, string][] } {
   const [beforeHash] = url.split("#");
@@ -290,14 +299,7 @@ function splitUrl(url: string): { prefix: string | null; origin: string | null; 
           .filter(Boolean)
           .map((pair) => {
             const eq = pair.indexOf("=");
-            const dec = (s: string) => {
-              try {
-                return decodeURIComponent(s.replace(/\+/g, " "));
-              } catch {
-                return s;
-              }
-            };
-            return eq === -1 ? [dec(pair), ""] : [dec(pair.slice(0, eq)), dec(pair.slice(eq + 1))];
+            return eq === -1 ? [decodeQuery(pair), ""] : [decodeQuery(pair.slice(0, eq)), decodeQuery(pair.slice(eq + 1))];
           });
   const varPrefix = /^\{\{\s*([^}]+?)\s*\}\}/.exec(base);
   if (varPrefix) return { prefix: varPrefix[1], origin: null, path: base.slice(varPrefix[0].length) || "/", query };
@@ -393,7 +395,14 @@ export function toOpenApi(data: ExportData, source: Obj | null): OpenApiExport {
     };
 
     const parameters: Obj[] = pathParams.map(withSource);
-    for (const [name, value] of u.query) {
+    // Disabled parameters are documented too, like disabled headers. A name can
+    // only be listed once, so one that is also sent is already covered.
+    const disabled = new Map<string, string>();
+    for (const p of doc.disabledParams) {
+      const name = decodeQuery(p.key);
+      if (name.trim() && !disabled.has(name) && !u.query.some(([sent]) => sent === name)) disabled.set(name, decodeQuery(p.value));
+    }
+    for (const [name, value] of [...u.query, ...disabled]) {
       parameters.push(withSource({ name, in: "query", schema: { type: "string" }, ...(value && !HAS_VAR.test(value) ? { example: value } : {}) }));
     }
     const allHeaders = [...w.headers.filter((h) => !doc.headers.some((o) => o.enabled !== false && o.key.toLowerCase() === h.key.toLowerCase())), ...doc.headers];

@@ -23,7 +23,7 @@ use crate::error::{AppError, AppResult};
 use crate::fsutil::{
     file_stem_for, to_json, unique_child, write_atomic, write_merged, write_merged_raw,
 };
-use crate::model::{KeyValue, Variable};
+use crate::model::{DisabledParam, KeyValue, Variable};
 use crate::paths::to_rel;
 use crate::request_doc::{
     Body, REQUEST_KEYS, RequestDoc, RequestExample, RequestSettings, Scripts, body_to_raw,
@@ -55,6 +55,8 @@ pub struct PlanRequest {
     pub description: String,
     pub method: String,
     pub url: String,
+    #[serde(default)]
+    pub disabled_params: Vec<DisabledParam>,
     #[serde(default)]
     pub headers: Vec<KeyValue>,
     #[serde(default)]
@@ -255,6 +257,9 @@ pub(crate) fn write_request(dir: &Path, r: &PlanRequest, order: i64) -> AppResul
         }),
     );
     owned.insert("url".into(), Value::String(r.url.clone()));
+    if !r.disabled_params.is_empty() {
+        owned.insert("disabledParams".into(), to_json(&r.disabled_params)?);
+    }
     if !r.headers.is_empty() {
         owned.insert("headers".into(), to_json(&r.headers)?);
     }
@@ -811,6 +816,7 @@ mod tests {
         serde_json::from_value(json!({
             "name": name, "method": "post", "url": "{{baseUrl}}/orders/{{orderId}}",
             "description": "Does things",
+            "disabledParams": [{ "key": "trace", "value": "1", "index": 0 }],
             "headers": [{ "key": "X-Req", "value": "1" }],
             "body": { "type": "json", "text": "{\"a\":1}" },
             "variables": [{ "name": "orderId", "value": "42" }],
@@ -872,6 +878,7 @@ mod tests {
         assert_eq!(doc.method, "POST");
         assert_eq!(doc.examples.len(), 1);
         assert_eq!(doc.variables[0].name, "orderId");
+        assert_eq!(doc.disabled_params[0].key, "trace");
     }
 
     #[test]

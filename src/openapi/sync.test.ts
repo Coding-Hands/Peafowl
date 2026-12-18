@@ -216,6 +216,11 @@ describe("OpenAPI export", () => {
               doc: doc({
                 name: "Get order",
                 url: "{{baseUrl}}/orders/{{id}}?expand=items",
+                disabledParams: [
+                  { key: "expand", value: "all", index: 0 },
+                  { key: "sort%20by", value: "a%2Bb", index: 2 },
+                  { key: "sort%20by", value: "c", index: 3 },
+                ],
                 variables: [{ name: "id", value: "7" }],
                 description: "Fetch one",
                 scripts: { preRequest: "", postResponse: "test('x', () => {})" },
@@ -258,6 +263,8 @@ describe("OpenAPI export", () => {
     expect(get.parameters).toEqual([
       { name: "id", in: "path", required: true, schema: { type: "string" }, example: "7" },
       { name: "expand", in: "query", schema: { type: "string" }, example: "items" },
+      // Disabled parameters are listed once per name, unless also sent.
+      { name: "sort by", in: "query", schema: { type: "string" }, example: "a+b" },
       { name: "X-Team", in: "header", required: true, schema: { type: "string" }, example: "core" },
     ]);
     const post = paths["/orders"].post;

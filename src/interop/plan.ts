@@ -1,7 +1,7 @@
 // Import plans and export data shared by the Postman, Bruno and cURL
 // converters (written and read by src-tauri/src/interop.rs).
 
-import type { Auth, Body, KeyValue, RequestDoc, RequestExample, RequestSettings, Scripts, Variable } from "../lib/types";
+import type { Auth, Body, DisabledParam, KeyValue, RequestDoc, RequestExample, RequestSettings, Scripts, Variable } from "../lib/types";
 
 export type Obj = Record<string, unknown>;
 export const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -13,6 +13,7 @@ export interface PlanRequest {
   description: string;
   method: string;
   url: string;
+  disabledParams?: DisabledParam[];
   headers: KeyValue[];
   body: Body;
   auth: Auth;
