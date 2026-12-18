@@ -12,6 +12,8 @@ use crate::rawjson::{self, RawEntries};
 
 /// Keys this version writes for headers and form fields.
 pub const KEY_VALUE_KEYS: &[&str] = &["key", "value", "enabled"];
+/// Keys this version writes for disabled query parameters.
+pub const DISABLED_PARAM_KEYS: &[&str] = &["key", "value", "index"];
 /// Keys this version writes for variables.
 pub const VARIABLE_KEYS: &[&str] = &["name", "value", "enabled"];
 /// Keys this version writes for `authentication`, across all auth types.
@@ -37,9 +39,10 @@ pub const AUTH_KEYS: &[&str] = &[
     "tokenPrefix",
 ];
 
-/// Writes `headers`, `variables` and `authentication` from `owned` as JSON
-/// text that keeps the unknown keys of the existing file's items: headers
-/// matched by key, variables by name, and auth only if its type is unchanged.
+/// Writes `headers`, `disabledParams`, `variables` and `authentication` from
+/// `owned` as JSON text that keeps the unknown keys of the existing file's
+/// items: headers and parameters matched by key, variables by name, and auth
+/// only if its type is unchanged.
 pub fn keep_nested_unknown(
     owned: &Map<String, Value>,
     raw: Option<&RawEntries>,
@@ -55,6 +58,17 @@ pub fn keep_nested_unknown(
         owned_raw.insert(
             "headers".into(),
             rawjson::merge_list(&items(v), existing("headers"), "key", KEY_VALUE_KEYS),
+        );
+    }
+    if let Some(v) = owned.get("disabledParams") {
+        owned_raw.insert(
+            "disabledParams".into(),
+            rawjson::merge_list(
+                &items(v),
+                existing("disabledParams"),
+                "key",
+                DISABLED_PARAM_KEYS,
+            ),
         );
     }
     if let Some(v) = owned.get("variables") {
@@ -82,7 +96,7 @@ pub fn is_true(b: &bool) -> bool {
     *b
 }
 
-/// A header, query or form field. `enabled` is omitted on disk when true.
+/// A header or form field. `enabled` is omitted on disk when true.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KeyValue {
@@ -92,6 +106,20 @@ pub struct KeyValue {
     pub value: String,
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub enabled: bool,
+}
+
+/// A query parameter that is switched off: kept with the request, but not part
+/// of its URL, so it is never sent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisabledParam {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub value: String,
+    /// Position among all of the request's parameters, enabled ones included.
+    #[serde(default)]
+    pub index: u32,
 }
 
 /// A variable defined at workspace, collection, folder or request level.

@@ -372,7 +372,7 @@ export const useEditors = create<EditorsState>((set, get) => {
       const editor = get().editors[key];
       if (editor?.status !== "ready") return;
       patch(key, {
-        draft: { ...editor.draft, method: r.method, url: r.url, headers: r.headers, body: r.body, auth: r.auth, settings: r.settings },
+        draft: { ...editor.draft, method: r.method, url: r.url, disabledParams: [], headers: r.headers, body: r.body, auth: r.auth, settings: r.settings },
         importNotes: notes,
         saveError: null,
       });

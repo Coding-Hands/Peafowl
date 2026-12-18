@@ -18,7 +18,7 @@ use crate::error::{AppError, AppResult};
 use crate::fsutil::{read_object, read_raw_fields, to_json, write_merged_raw};
 pub use crate::model::KeyValue;
 use crate::model::{
-    Variable, is_true, keep_nested_unknown, list_field, set_or_remove, str_field,
+    DisabledParam, Variable, is_true, keep_nested_unknown, list_field, set_or_remove, str_field,
     validate_variable_names, yes,
 };
 pub use crate::paths::resolve_request_path;
@@ -35,6 +35,7 @@ pub const REQUEST_KEYS: &[&str] = &[
     "protocol",
     "method",
     "url",
+    "disabledParams",
     "headers",
     "authentication",
     "body",
@@ -148,6 +149,9 @@ pub struct RequestDoc {
     pub protocol: Protocol,
     pub method: String,
     pub url: String,
+    /// Query parameters switched off in the editor; `url` has only the ones sent.
+    #[serde(default)]
+    pub disabled_params: Vec<DisabledParam>,
     pub headers: Vec<KeyValue>,
     pub body: Body,
     /// Saved examples: a request snapshot and optionally its response.
@@ -655,6 +659,7 @@ pub fn read(workspace: &Path, rel: &str) -> AppResult<RequestDoc> {
             .map(|m| m.to_ascii_uppercase())
             .unwrap_or_else(|| "GET".into()),
         url: str_field(&map, "url").unwrap_or_default(),
+        disabled_params: list_field(&map, "disabledParams")?,
         headers,
         body: body_from_disk(map.get("body"), raw_field("body"))?,
         examples: examples_from_disk(map.get("examples"), raw_field("examples"))?,
@@ -710,6 +715,12 @@ pub fn save(workspace: &Path, rel: &str, doc: &RequestDoc) -> AppResult<RequestD
         &mut remove,
         "description",
         Value::String(doc.description.trim_end().to_string()),
+    );
+    set_or_remove(
+        &mut owned,
+        &mut remove,
+        "disabledParams",
+        to_json(&doc.disabled_params)?,
     );
     set_or_remove(&mut owned, &mut remove, "headers", to_json(&doc.headers)?);
     set_or_remove(
@@ -864,6 +875,60 @@ mod tests {
             ]
         );
         assert!(text.ends_with("}\n"));
+    }
+
+    #[test]
+    fn disabled_params_round_trip() {
+        let (dir, rel) = setup(
+            r#"{ "id": "r", "name": "x", "method": "GET", "url": "https://x?a=1",
+                 "disabledParams": [
+                   { "key": "b", "value": "2", "index": 1, "x-note": "keep" },
+                   { "key": "ids[]", "value": "", "index": 2 },
+                   { "key": "ids[]", "value": "4", "index": 3 }
+                 ],
+                 "headers": [{ "key": "H", "value": "1" }] }"#,
+        );
+        let file = || fs::read_to_string(dir.path().join(&rel)).unwrap();
+        let mut doc = read(dir.path(), &rel).unwrap();
+        let param = |key: &str, value: &str, index| DisabledParam {
+            key: key.into(),
+            value: value.into(),
+            index,
+        };
+        assert_eq!(
+            doc.disabled_params,
+            [
+                param("b", "2", 1),
+                param("ids[]", "", 2),
+                param("ids[]", "4", 3)
+            ]
+        );
+
+        // Moving a row stores its new position, once, and keeps unknown keys.
+        doc.disabled_params[0].index = 0;
+        let saved = save(dir.path(), &rel, &doc).unwrap();
+        assert_eq!(saved, doc);
+        let v: Value = serde_json::from_str(&file()).unwrap();
+        assert_eq!(v["url"], "https://x?a=1");
+        assert_eq!(
+            v["disabledParams"],
+            serde_json::json!([
+                { "key": "b", "value": "2", "index": 0, "x-note": "keep" },
+                { "key": "ids[]", "value": "", "index": 2 },
+                { "key": "ids[]", "value": "4", "index": 3 }
+            ])
+        );
+        assert_eq!(file().matches("\"index\"").count(), 3);
+        let keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
+        assert_eq!(keys[4..], ["url", "disabledParams", "headers"]);
+
+        let first = file();
+        save(dir.path(), &rel, &saved).unwrap();
+        assert_eq!(file(), first, "saving again changes nothing");
+
+        doc.disabled_params.clear();
+        save(dir.path(), &rel, &doc).unwrap();
+        assert!(!file().contains("disabledParams"), "omitted when empty");
     }
 
     #[test]

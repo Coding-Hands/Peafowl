@@ -22,8 +22,8 @@ workspace, see the [workspace format](workspace-format.md).
   don't apply. TLS uses the operating system's trusted certificates, and the
   system proxy is used automatically.
 - Any HTTP method, including custom ones. Query parameters (kept in sync with
-  the URL), headers that can be switched off individually (with suggested
-  common header names and values), and JSON, XML,
+  the URL) and headers (with suggested common names and values), each of
+  which can be switched off without deleting it, and JSON, XML,
   text, URL-encoded form, multipart (with files) and binary-file bodies.
 - Per-request timeout (default 30 s), redirect following and certificate
   verification, with a clear warning when verification is off.

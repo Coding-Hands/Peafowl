@@ -1,4 +1,4 @@
-import type { Body, BodyType, InheritedHeader, KeyValue, RequestDoc, Variable, VariableInfo } from "./types";
+import type { Body, BodyType, DisabledParam, InheritedHeader, KeyValue, RequestDoc, Variable, VariableInfo } from "./types";
 
 export const COMMON_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;
 export const DEFAULT_TIMEOUT_MS = 30_000;
@@ -10,6 +10,7 @@ export function emptyRequest(): RequestDoc {
     description: "",
     method: "GET",
     url: "",
+    disabledParams: [],
     protocol: "http",
     headers: [],
     body: { type: "none" },
@@ -64,6 +65,31 @@ export function joinUrl({ base, params, hash }: SplitUrl): string {
     .map((p) => (p.value === "" ? p.key : `${p.key}=${p.value}`))
     .join("&");
   return `${base}${query ? `?${query}` : ""}${hash}`;
+}
+
+/**
+ * A request's sent parameters with the disabled ones put back at their
+ * positions (or last, if there are fewer sent ones than there were).
+ */
+export function insertDisabled<T>(sent: T[], disabled: DisabledParam[], make: (p: DisabledParam) => T): T[] {
+  const out = [...sent];
+  for (const p of [...disabled].sort((a, b) => a.index - b.index)) out.splice(p.index, 0, make(p));
+  return out;
+}
+
+/** Every query parameter of a request, in order, for the Params table. */
+export function paramRows(url: string, disabled: DisabledParam[]): KeyValue[] {
+  return insertDisabled<KeyValue>(splitUrl(url).params, disabled, ({ key, value }) => ({ key, value, enabled: false }));
+}
+
+/** Stores edited parameter rows: enabled ones in the URL, the others beside it. */
+export function applyParamRows(url: string, rows: KeyValue[]): Pick<RequestDoc, "url" | "disabledParams"> {
+  const kept = rows.filter((p) => p.key !== "" || p.value !== "");
+  return {
+    url: joinUrl({ ...splitUrl(url), params: kept.filter(isEnabled) }),
+    // Property order matches the engine's, as `sameDoc` compares JSON text.
+    disabledParams: kept.flatMap((p, index) => (isEnabled(p) ? [] : [{ key: p.key, value: p.value, index }])),
+  };
 }
 
 // --- Body helpers ------------------------------------------------------------

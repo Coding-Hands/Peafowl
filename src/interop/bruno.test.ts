@@ -201,6 +201,8 @@ describe("Bruno import", () => {
     expect(create.auth).toEqual({ type: "inherit" });
     expect(get.method).toBe("GET");
     expect(get.url).toBe("{{baseUrl}}/users/{{id}}?expand=roles");
+    expect(get.disabledParams).toEqual([{ key: "debug", value: "1", index: 1 }]);
+    expect(create.disabledParams).toBeUndefined();
     expect(get.variables).toEqual([{ name: "id", value: "7" }, { name: "tenant", value: "acme" }]);
     expect(get.headers).toEqual([{ key: "Accept", value: "application/json" }, { key: "X-Off", value: "1", enabled: false }]);
     expect(get.auth).toEqual({ type: "bearer", token: "{{token}}" });
@@ -223,7 +225,7 @@ describe("Bruno import", () => {
   it("reports what isn't supported", () => {
     const all = notes.join("\n");
     expect(all).toMatch(/digest authentication/);
-    expect(all).toMatch(/Disabled query parameters/);
+    expect(all).not.toMatch(/Disabled query parameters/);
     expect(all).toMatch(/weirdOp/);
     expect(all).toMatch(/secret variables were created without values/);
     expect(all).toMatch(/Collection-level scripts/);
@@ -259,6 +261,7 @@ describe("Bruno export", () => {
                 ...emptyRequest(),
                 name: "Get user",
                 url: "{{baseUrl}}/users/{{id}}?expand=roles",
+                disabledParams: [{ key: "debug", value: "1", index: 0 }],
                 variables: [{ name: "id", value: "7" }, { name: "tenant", value: "acme" }],
                 headers: [{ key: "Accept", value: "application/json" }],
                 auth: { type: "bearer", token: "{{token}}" },
@@ -294,6 +297,7 @@ describe("Bruno export", () => {
   it("writes requests that import back the same", () => {
     const req = file("Admin/Get user.bru");
     expect(req).toContain("get {\n  url: {{baseUrl}}/users/:id?expand=roles\n  body: none\n  auth: bearer\n}");
+    expect(req).toContain("params:query {\n  ~debug: 1\n  expand: roles\n}");
     expect(req).toContain("params:path {\n  id: 7\n}");
     expect(req).toContain('script:pre-request {\n  bru.setVar("t", "1");\n}');
 
@@ -306,6 +310,7 @@ describe("Bruno export", () => {
     const [get, post] = admin.items as PlanRequest[];
     expect(get.url).toBe("{{baseUrl}}/users/{{id}}?expand=roles");
     expect(get.variables).toEqual([{ name: "id", value: "7" }, { name: "tenant", value: "acme" }]);
+    expect(get.disabledParams).toEqual([{ key: "debug", value: "1", index: 0 }]);
     expect(get.scripts.postResponse).toBe('test("ok", () => expect(res.status).to.equal(200));');
     expect(get.description).toBe("Docs here");
     expect(post.body).toEqual({ type: "json", text: '{\n  "a": 1\n}' });

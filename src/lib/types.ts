@@ -363,6 +363,14 @@ export interface KeyValue {
   enabled?: boolean;
 }
 
+/** A query parameter that is switched off: kept with the request, never sent. */
+export interface DisabledParam {
+  key: string;
+  value: string;
+  /** Position among all of the request's parameters, enabled ones included. */
+  index: number;
+}
+
 export interface MultipartField extends KeyValue {
   /** Omitted means "text". For files, `value` is a local path. */
   type?: "text" | "file";
@@ -397,7 +405,9 @@ export interface RequestDoc {
   description: string;
   protocol: Protocol;
   method: string;
+  /** Has only the query parameters that are sent. */
   url: string;
+  disabledParams: DisabledParam[];
   headers: KeyValue[];
   body: Body;
   /** Saved examples: a request snapshot and optionally its response. */

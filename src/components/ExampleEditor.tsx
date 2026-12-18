@@ -82,7 +82,14 @@ function ExampleBar({ tabKey, editor, index, example }: { tabKey: string; editor
   const useInRequest = () => {
     update(tabKey, (d) => {
       const r = exampleRequest(d, example);
-      return { ...d, method: r.method, url: r.url, headers: r.headers.map((h) => ({ ...h })), body: r.body };
+      return {
+        ...d,
+        method: r.method,
+        url: r.url,
+        disabledParams: example.url == null ? d.disabledParams : [],
+        headers: r.headers.map((h) => ({ ...h })),
+        body: r.body,
+      };
     });
     closeExample(tabKey);
   };

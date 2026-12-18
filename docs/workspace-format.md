@@ -126,7 +126,8 @@ Creating a workspace in the app writes the manifest and empty
 | `description` | string | Markdown description (shown in the Docs tab). |
 | `protocol` | string | `"websocket"` for WebSocket requests; omitted for HTTP. |
 | `method` | string | HTTP method, upper case. Any valid token, including custom methods. Default `GET`. |
-| `url` | string | URL, including the query string. May contain `{{variables}}`. |
+| `url` | string | URL as sent, including the query string. May contain `{{variables}}`. |
+| `disabledParams` | DisabledParam[] | Query parameters that are switched off, so not in `url`: `[{ "key", "value", "index" }]`. `index` is the position (from 0) in the Params table, counting enabled parameters too. |
 | `headers` | KeyValue[] | Request headers. |
 | `authentication` | Auth | Absent means inherit from the folder or collection. |
 | `body` | Body | Absent means no body. For WebSocket requests, the message to send. |

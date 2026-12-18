@@ -4,7 +4,8 @@
 // collection/folder scripts, which the app doesn't run) is kept in the
 // imported files under `importedFrom`.
 
-import type { Auth, Body, KeyValue, MultipartField, OAuth2Config, RequestDoc, RequestExample, Variable } from "../lib/types";
+import { insertDisabled } from "../lib/http";
+import type { Auth, Body, DisabledParam, KeyValue, MultipartField, OAuth2Config, RequestDoc, RequestExample, Variable } from "../lib/types";
 import {
   type CollectionPlan,
   type ExportData,
@@ -98,11 +99,15 @@ function importVariables(v: unknown): Variable[] {
     }));
 }
 
-/** URL object or string → URL text with `:param` path variables as `{{param}}`. */
-function importUrl(url: unknown, notes: Notes): { url: string; variables: Variable[] } {
+/**
+ * URL object or string → URL text with `:param` path variables as `{{param}}`,
+ * and the query parameters that are switched off.
+ */
+function importUrl(url: unknown): { url: string; variables: Variable[]; disabledParams: DisabledParam[] } {
   let raw: string;
   const variables: Variable[] = [];
   const known = new Map<string, string>();
+  let disabledParams: DisabledParam[] = [];
   if (isObj(url)) {
     for (const v of arr(url.variable)) if (isObj(v)) known.set(str(v.key), str(v.value));
     raw = str(url.raw);
@@ -115,8 +120,9 @@ function importUrl(url: unknown, notes: Notes): { url: string; variables: Variab
       const q = arr(url.query).filter(isObj).filter((x) => x.disabled !== true);
       if (q.length) raw += "?" + q.map((x) => (x.value === null || x.value === undefined ? str(x.key) : `${str(x.key)}=${str(x.value)}`)).join("&");
     }
-    const disabled = arr(url.query).filter((x) => isObj(x) && x.disabled === true).length;
-    if (disabled) notes.add("Disabled query parameters aren't supported and were dropped");
+    disabledParams = arr(url.query)
+      .filter(isObj)
+      .flatMap((x, index) => (x.disabled === true ? [{ key: str(x.key), value: str(x.value), index }] : []));
   } else raw = str(url);
 
   // Path variables: ":name" segments before the query string.
@@ -127,7 +133,7 @@ function importUrl(url: unknown, notes: Notes): { url: string; variables: Variab
     if (!variables.some((v) => v.name === name)) variables.push({ name, value: known.get(name) ?? "" });
     return `${slash}{{${name}}}`;
   });
-  return { url: converted + rest, variables };
+  return { url: converted + rest, variables, disabledParams };
 }
 
 function importBody(body: unknown, headers: KeyValue[], notes: Notes): Body {
@@ -205,7 +211,8 @@ function importExample(resp: Obj, r: PlanRequest, notes: Notes): RequestExample 
     if (str(orig.method)) ex.method = str(orig.method).toUpperCase();
     if (orig.url !== undefined && orig.url !== null && orig.url !== "") {
       // Path variables the example gives its own value keep that value.
-      const { url, variables } = importUrl(orig.url, notes);
+      const { url, variables, disabledParams } = importUrl(orig.url);
+      if (disabledParams.length) notes.add("Disabled query parameters of saved examples were dropped (examples store what was sent)");
       ex.url = variables.reduce((u, v) => {
         const own = r.variables.find((x) => x.name === v.name)?.value ?? "";
         return v.value && v.value !== own ? u.split(`{{${v.name}}}`).join(v.value) : u;
@@ -231,8 +238,9 @@ function importRequest(item: Obj, notes: Notes): PlanRequest {
   const req = isObj(item.request) ? item.request : { url: item.request };
   r.method = (str(req.method) || "GET").toUpperCase();
   r.headers = importHeaders(req.header);
-  const { url, variables } = importUrl(req.url, notes);
+  const { url, variables, disabledParams } = importUrl(req.url);
   r.url = url;
+  if (disabledParams.length) r.disabledParams = disabledParams;
   r.variables = [...variables, ...importVariables(item.variable).filter((v) => !variables.some((x) => x.name === v.name))];
   r.body = importBody(req.body, r.headers, notes);
   r.auth = importAuth(req.auth, notes, r.name);
@@ -250,7 +258,7 @@ function importRequest(item: Obj, notes: Notes): PlanRequest {
   }
   if (examples.length) r.examples = examples;
 
-  const text = JSON.stringify([r.url, r.headers, r.body]);
+  const text = JSON.stringify([r.url, r.disabledParams, r.headers, r.body]);
   for (const m of text.matchAll(DYNAMIC)) notes.add(`Postman dynamic variable {{${m[1]}}} isn't supported`);
   r.source = { format: "postman", ...(str(item.id ?? item._postman_id) ? { id: str(item.id ?? item._postman_id) } : {}) };
   return r;
@@ -367,8 +375,11 @@ function exportAuth(auth: Auth, notes: Notes): Obj | undefined {
   }
 }
 
-/** Splits a URL (which may contain {{variables}}) into Postman's URL object. */
-export function postmanUrl(raw: string, pathVars: Variable[]): Obj {
+/**
+ * Splits a URL (which may contain {{variables}}) into Postman's URL object.
+ * Disabled query parameters are listed in `query` but aren't part of `raw`.
+ */
+export function postmanUrl(raw: string, pathVars: Variable[], disabledParams: DisabledParam[] = []): Obj {
   const hashAt = raw.indexOf("#");
   const beforeHash = hashAt === -1 ? raw : raw.slice(0, hashAt);
   const qAt = beforeHash.indexOf("?");
@@ -391,12 +402,14 @@ export function postmanUrl(raw: string, pathVars: Variable[]): Obj {
   }
   if (host) out.host = /^\{\{[^}]+\}\}$/.test(host) ? [host] : host.split(".");
   if (path || base.endsWith("/")) out.path = path.split("/");
-  if (query) {
-    out.query = query.split("&").map((pair) => {
-      const eq = pair.indexOf("=");
-      return eq === -1 ? { key: pair, value: null } : { key: pair.slice(0, eq), value: pair.slice(eq + 1) };
-    });
-  }
+  const sent = query
+    ? query.split("&").map((pair): Obj => {
+        const eq = pair.indexOf("=");
+        return eq === -1 ? { key: pair, value: null } : { key: pair.slice(0, eq), value: pair.slice(eq + 1) };
+      })
+    : [];
+  const params = insertDisabled<Obj>(sent, disabledParams, ({ key, value }) => ({ key, value, disabled: true }));
+  if (params.length) out.query = params;
   if (hashAt !== -1) out.hash = raw.slice(hashAt + 1);
   if (pathVars.length) out.variable = pathVars.map((v) => ({ key: v.name, value: v.value }));
   return out;
@@ -507,7 +520,7 @@ function exportRequest(doc: RequestDoc, inherited: KeyValue[], notes: Notes): Ob
   const { url, pathVars, others } = splitPathVars(doc);
   if (others.length) notes.add("Request variables (other than path parameters) aren't supported by Postman and were not exported");
   if (doc.settings.timeoutMs !== undefined) notes.add("Per-request timeouts aren't supported by Postman");
-  const request: Obj = requestObject(doc.method, withInherited(inherited, doc.headers), postmanUrl(url, pathVars), doc.body);
+  const request: Obj = requestObject(doc.method, withInherited(inherited, doc.headers), postmanUrl(url, pathVars, doc.disabledParams), doc.body);
   const auth = exportAuth(doc.auth, notes);
   if (auth) request.auth = auth;
   if (doc.description.trim()) request.description = doc.description;

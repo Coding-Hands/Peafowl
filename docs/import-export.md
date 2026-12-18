@@ -24,7 +24,7 @@ represent. Nothing is dropped without being reported.
 | --- | --- | --- |
 | Collections and nested folders | Folders (item groups) | Folders with `folder.bru` |
 | Order | Item order | `seq` |
-| Method, URL, headers (incl. disabled) | Same | Same |
+| Method, URL, headers and query parameters (incl. disabled) | Same | Same |
 | Path variables `{{id}}` as a request variable | `:id` with a URL variable | `:id` with `params:path` |
 | Other request variables | Not representable | `vars:pre-request` |
 | Collection and folder variables | Collection / folder `variable` | `vars:pre-request` in `collection.bru` / `folder.bru` |
@@ -59,9 +59,10 @@ Notes:
   headers, body). Postman examples without a saved request follow the
   request's method, URL and headers. Duplicate example names get ` 2`, ` 3`, …
   On export every example is written back the same way; Postman has no
-  place for example summaries, so they're reported.
-- **Not supported:** Postman dynamic variables (`{{$guid}}`), disabled query
-  parameters, digest/AWS/NTLM/OAuth 1.0 auth and the OAuth 2.0 password and implicit
+  place for example summaries, so they're reported. Examples store what was
+  sent, so query parameters disabled in an example are dropped and reported.
+- **Not supported:** Postman dynamic variables (`{{$guid}}`),
+  digest/AWS/NTLM/OAuth 1.0 auth and the OAuth 2.0 password and implicit
   grants. Postman Collection v1 files must be re-exported from Postman as
   v2.1.
 - **cURL.** Bash, Windows cmd (browser "Copy as cURL (cmd)") and PowerShell
@@ -77,7 +78,8 @@ parameters (with examples), request bodies (schemas inferred from JSON
 examples, form and multipart fields), named body examples, response
 examples, auth as security schemes, folders as tags, and descriptions. The collection's base URL
 variable (and the environments' values for it) become `servers`. Collection
-and folder headers become header parameters on each operation.
+and folder headers become header parameters on each operation. Disabled
+headers and query parameters are included as optional parameters.
 
 Examples with a response are written under `responses.<status>` for their
 content type: a single example named like "200 OK" as `example`, others as
