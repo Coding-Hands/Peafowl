@@ -7,6 +7,8 @@ its release notes, on the GitHub release and in the in-app updater.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-18
+
 ### Added
 
 - **Switch query parameters off:** each row in the Params tab has a
@@ -188,7 +190,8 @@ First public beta.
   version in Settings, and a **Report an issue** button in Settings that
   opens the GitHub issue tracker.
 
-[Unreleased]: https://github.com/Coding-Hands/Peafowl/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Coding-Hands/Peafowl/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Coding-Hands/Peafowl/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Coding-Hands/Peafowl/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/Coding-Hands/Peafowl/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/Coding-Hands/Peafowl/compare/v0.3.0...v0.3.1
